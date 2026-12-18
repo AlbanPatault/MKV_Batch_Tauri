@@ -1,0 +1,201 @@
+{
+  "attachments": [],
+  "chapters": [],
+  "container": {
+    "properties": {
+      "container_type": 17,
+      "date_local": "2026-12-18T17:11:51+01:00",
+      "date_utc": "2026-12-18T16:11:51Z",
+      "duration": 6037000000,
+      "is_providing_timestamps": true,
+      "muxing_application": "libebml v1.4.7 + libmatroska v1.7.2",
+      "segment_uid": "842eb645ad5e918eff6561144fa4bdc8",
+      "timestamp_scale": 1000000,
+      "title": "Show.S01E01.GROUP",
+      "writing_application": "mkvmerge v103.0 ('The Darkness') 64-bit"
+    },
+    "recognized": true,
+    "supported": true,
+    "type": "Matroska"
+  },
+  "errors": [],
+  "file_name": "Show.S01E01.720p.mkv",
+  "global_tags": [
+    {
+      "num_entries": 1
+    }
+  ],
+  "identification_format_version": 20,
+  "track_tags": [
+    {
+      "num_entries": 1,
+      "track_id": 0
+    },
+    {
+      "num_entries": 1,
+      "track_id": 1
+    },
+    {
+      "num_entries": 1,
+      "track_id": 2
+    }
+  ],
+  "tracks": [
+    {
+      "codec": "AVC/H.264/MPEG-4p10",
+      "id": 0,
+      "properties": {
+        "codec_id": "V_MPEG4/ISO/AVC",
+        "codec_private_data": "01f4000cffe1001a67f4000c919681419f8dc044000003000400000300c03c50aa8001000568ce0f1920fff8f800",
+        "codec_private_length": 46,
+        "color_range": 1,
+        "default_duration": 41666666,
+        "default_track": false,
+        "display_dimensions": "320x180",
+        "display_unit": 0,
+        "enabled_track": true,
+        "forced_track": false,
+        "language": "und",
+        "language_ietf": "und",
+        "minimum_timestamp": 0,
+        "num_index_entries": 1,
+        "number": 1,
+        "packetizer": "mpeg4_p10_video",
+        "pixel_dimensions": "320x180",
+        "tag__statistics_tags": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+        "tag__statistics_writing_app": "mkvmerge v103.0 ('The Darkness') 64-bit",
+        "tag__statistics_writing_date_utc": "2026-12-18 16:11:51",
+        "tag_bps": "153661",
+        "tag_duration": "00:00:06.000000000",
+        "tag_encoder": "Lavc62.19.100 libx264",
+        "tag_number_of_bytes": "115246",
+        "tag_number_of_frames": "144",
+        "uid": 12577842640705066856
+      },
+      "type": "video"
+    },
+    {
+      "codec": "AAC",
+      "id": 1,
+      "properties": {
+        "audio_bits_per_sample": 32,
+        "audio_channels": 1,
+        "audio_sampling_frequency": 44100,
+        "codec_delay": 23219955,
+        "codec_id": "A_AAC",
+        "codec_private_data": "120856e500",
+        "codec_private_length": 5,
+        "default_duration": 23219954,
+        "default_track": true,
+        "enabled_track": true,
+        "forced_track": false,
+        "language": "fre",
+        "language_ietf": "fr",
+        "minimum_timestamp": 0,
+        "num_index_entries": 0,
+        "number": 2,
+        "tag__statistics_tags": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+        "tag__statistics_writing_app": "mkvmerge v103.0 ('The Darkness') 64-bit",
+        "tag__statistics_writing_date_utc": "2026-12-18 16:11:51",
+        "tag_bps": "69288",
+        "tag_duration": "00:00:06.037000000",
+        "tag_encoder": "Lavc62.19.100 aac",
+        "tag_number_of_bytes": "52287",
+        "tag_number_of_frames": "260",
+        "track_name": "VFF AAC",
+        "uid": 10494697011686281923
+      },
+      "type": "audio"
+    },
+    {
+      "codec": "AAC",
+      "id": 2,
+      "properties": {
+        "audio_bits_per_sample": 32,
+        "audio_channels": 1,
+        "audio_sampling_frequency": 44100,
+        "codec_delay": 23219955,
+        "codec_id": "A_AAC",
+        "codec_private_data": "120856e500",
+        "codec_private_length": 5,
+        "default_duration": 23219954,
+        "default_track": false,
+        "enabled_track": true,
+        "forced_track": false,
+        "language": "eng",
+        "language_ietf": "en",
+        "minimum_timestamp": 0,
+        "num_index_entries": 0,
+        "number": 3,
+        "tag__statistics_tags": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+        "tag__statistics_writing_app": "mkvmerge v103.0 ('The Darkness') 64-bit",
+        "tag__statistics_writing_date_utc": "2026-12-18 16:11:51",
+        "tag_bps": "69308",
+        "tag_duration": "00:00:06.037000000",
+        "tag_encoder": "Lavc62.19.100 aac",
+        "tag_number_of_bytes": "52302",
+        "tag_number_of_frames": "260",
+        "track_name": "VO AAC",
+        "uid": 14834887639808039429
+      },
+      "type": "audio"
+    },
+    {
+      "codec": "SubRip/SRT",
+      "id": 3,
+      "properties": {
+        "codec_id": "S_TEXT/UTF8",
+        "codec_private_length": 0,
+        "default_track": true,
+        "enabled_track": true,
+        "encoding": "UTF-8",
+        "forced_track": false,
+        "language": "fre",
+        "language_ietf": "fr",
+        "minimum_timestamp": 1000000000,
+        "num_index_entries": 1,
+        "number": 4,
+        "tag__statistics_tags": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+        "tag__statistics_writing_app": "mkvmerge v103.0 ('The Darkness') 64-bit",
+        "tag__statistics_writing_date_utc": "2026-12-18 16:11:51",
+        "tag_bps": "28",
+        "tag_duration": "00:00:02.000000000",
+        "tag_number_of_bytes": "7",
+        "tag_number_of_frames": "1",
+        "text_subtitles": true,
+        "track_name": "FR Full",
+        "uid": 17372893664161777269
+      },
+      "type": "subtitles"
+    },
+    {
+      "codec": "SubRip/SRT",
+      "id": 4,
+      "properties": {
+        "codec_id": "S_TEXT/UTF8",
+        "codec_private_length": 0,
+        "default_track": true,
+        "enabled_track": true,
+        "encoding": "UTF-8",
+        "forced_track": false,
+        "language": "eng",
+        "language_ietf": "en",
+        "minimum_timestamp": 1000000000,
+        "num_index_entries": 1,
+        "number": 5,
+        "tag__statistics_tags": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+        "tag__statistics_writing_app": "mkvmerge v103.0 ('The Darkness') 64-bit",
+        "tag__statistics_writing_date_utc": "2026-12-18 16:11:51",
+        "tag_bps": "20",
+        "tag_duration": "00:00:02.000000000",
+        "tag_number_of_bytes": "5",
+        "tag_number_of_frames": "1",
+        "text_subtitles": true,
+        "track_name": "ENG Full",
+        "uid": 3285681253174057233
+      },
+      "type": "subtitles"
+    }
+  ],
+  "warnings": []
+}

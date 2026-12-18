@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2c3340"/>
+      <stop offset="1" stop-color="#14171d"/>
+    </linearGradient>
+    <linearGradient id="out" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7fd6ff"/>
+      <stop offset="1" stop-color="#2a9fe0"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <!-- Three tracks (video, audio, subtitles) -->
+  <rect x="176" y="276" width="400" height="92" rx="46" fill="#6aa9ff"/>
+  <rect x="176" y="466" width="320" height="92" rx="46" fill="#f5a524"/>
+  <rect x="176" y="656" width="360" height="92" rx="46" fill="#c4a1ff"/>
+  <!-- ...merged into one file -->
+  <path d="M600 322 C 680 322, 680 512, 720 512 M520 512 H720 M560 702 C 680 702, 680 512, 720 512" fill="none" stroke="#e8edf5" stroke-width="40" stroke-linecap="round" stroke-opacity="0.85"/>
+  <rect x="700" y="332" width="152" height="360" rx="40" fill="url(#out)"/>
+  <path d="M752 452 L808 512 L752 572 Z" fill="#0b1a26"/>
+</svg>
