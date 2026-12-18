@@ -233,6 +233,36 @@ pub fn list_mkvs(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Folders never searched for episodes: what this app writes, and system folders.
+fn skipped_folder(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "output" || n == "extract" || n.starts_with('.') || n.starts_with('$') || n == "system volume information" || n.ends_with(" - attachments")
+}
+
+/// MKV files of a folder and, with `deep`, of its subfolders (a whole series: Season 1, Season 2…), 4 levels at most.
+/// Natural order of the full path, so seasons come in order.
+pub fn list_mkvs_in(folder: &Path, deep: bool) -> Vec<PathBuf> {
+    if !deep {
+        return list_mkvs(folder);
+    }
+    let mut dirs = vec![(folder.to_path_buf(), 0)];
+    let mut files = Vec::new();
+    while let Some((dir, depth)) = dirs.pop() {
+        files.extend(list_mkvs(&dir));
+        if depth == 4 {
+            continue;
+        }
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() && !skipped_folder(&e.file_name().to_string_lossy()) {
+                dirs.push((p, depth + 1));
+            }
+        }
+    }
+    files.sort_by(|a, b| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
+    files
+}
+
 /// Compares strings with digit runs taken as numbers, case ignored.
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
@@ -320,6 +350,17 @@ mod tests {
         }
         let names: Vec<String> = list_mkvs(&dir).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["Ep2.MKV", "Ep10.mkv"]);
+
+        // A whole series: seasons in order, what the app writes left out
+        for d in ["Season 10", "Season 2", "Season 2/output", "Season 2/extract"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        for n in ["Season 10/E01.mkv", "Season 2/E01.mkv", "Season 2/output/E01.mkv", "Season 2/extract/x.mkv"] {
+            std::fs::write(dir.join(n), "").unwrap();
+        }
+        let rel: Vec<String> = list_mkvs_in(&dir, true).iter().map(|p| p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/")).collect();
+        assert_eq!(rel, ["Ep2.MKV", "Ep10.mkv", "Season 2/E01.mkv", "Season 10/E01.mkv"]);
+        assert_eq!(list_mkvs_in(&dir, false).len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

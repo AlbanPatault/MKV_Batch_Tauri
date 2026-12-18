@@ -1,0 +1,46 @@
+name: Release
+
+# Pushing a tag such as v1.1.0 builds the exe and attaches it to that GitHub release (created if needed).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Check the tag matches the app version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          if ("v$version" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} but package.json says $version" }
+          "VERSION=$version" | Out-File -Append $env:GITHUB_ENV
+      - run: npm run build
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test --lib
+      - name: Build the exe
+        run: npm run tauri build -- --no-bundle
+      - name: Attach to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = "MKV-Batch-$env:VERSION.exe"
+          Copy-Item src-tauri/target/release/mkv-batch.exe $exe
+          gh release view "${{ github.ref_name }}" *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create "${{ github.ref_name }}" --title "MKV Batch $env:VERSION" --generate-notes }
+          gh release upload "${{ github.ref_name }}" $exe --clobber

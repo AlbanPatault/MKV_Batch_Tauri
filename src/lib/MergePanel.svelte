@@ -4,7 +4,7 @@
   // disk space alert, progress, and the action bar.
   import type { Snippet } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, formatBytes, formatDuration, parentFolder, type Finished, type PlanView, type Settings } from "./api";
+  import { api, formatBytes, formatDuration, parentFolder, sizeChange, type Finished, type PlanView, type Settings } from "./api";
   import { run, startRun, stopRun, type Owner } from "./run.svelte";
   import { addToQueue, queue, type QueueItem } from "./queue.svelte";
   import { ui } from "./ui.svelte";
@@ -76,13 +76,19 @@
     const folder = firstOutput ? (extract ? firstOutput : parentFolder(firstOutput)) : "";
     toast = {
       title: `${f.cancelled ? t("Stopped") : t("Finished")}: ${done}${f.failed ? `, ${t("{n} failed", { n: f.failed })}` : ""}`,
-      detail: [t("in {time}", { time: formatDuration(f.elapsedSecs) }), folder ? t("Written to {folder}", { folder }) : ""].filter(Boolean).join(" · "),
+      detail: [t("in {time}", { time: formatDuration(f.elapsedSecs) }), savedText(f), folder ? t("Written to {folder}", { folder }) : ""].filter(Boolean).join(" · "),
       warn: f.failed > 0 || f.cancelled,
     };
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toast = null), 6000);
     onfinish?.(f);
   });
+
+  function savedText(f: Finished): string {
+    const c = sizeChange(f.bytesIn, f.bytesOut);
+    if (!c) return "";
+    return c.saved ? t("{size} saved (−{pct}%)", { size: c.amount, pct: c.pct }) : t("{size} bigger (+{pct}%)", { size: c.amount, pct: c.pct });
+  }
 
   /** Call after any change that alters the result: the preview and check are refreshed. */
   export function invalidate() {
@@ -219,7 +225,7 @@
   <span class="t">{t("Rename files")}</span>
   <input class="nm pattern" bind:value={settings.renamePattern} onchange={invalidate} disabled={!rename || busy}
     aria-label={t("Name pattern, XX = episode number")} title={t("XX = episode number")} />
-  <span class="d" title={t("The episode number is read from each original name")}>{t("XX = episode (S02E05 → 05)")}</span>
+  <span class="d" title={t("The episode and season numbers are read from each original name: \"Show - SXXEXX\" keeps every season apart")}>{t("XX = episode (S02E05 → 05), SXX = season")}</span>
   <span style="color: var(--acc)">→</span>
   <span class="mono">{renamePreview}</span>
 </div>

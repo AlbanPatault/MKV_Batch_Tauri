@@ -163,6 +163,7 @@ pub fn build_each(items: &[(MediaFile, ExtractItem)], opts: &BatchOptions, free_
             input_size: file.size,
             estimated_bytes: bytes,
             extract: outputs,
+            edit: false,
         });
     }
     if items.is_empty() {

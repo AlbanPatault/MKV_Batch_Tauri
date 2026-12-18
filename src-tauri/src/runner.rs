@@ -36,6 +36,11 @@ pub struct FileDone {
     pub warnings: Vec<String>,
     #[serde(default)]
     pub secs: u64,
+    /// Size before and after, for a merged or edited file (0 otherwise)
+    #[serde(default)]
+    pub bytes_in: u64,
+    #[serde(default)]
+    pub bytes_out: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -45,6 +50,11 @@ pub struct Finished {
     pub failed: usize,
     pub cancelled: bool,
     pub elapsed_secs: u64,
+    /// Total size of the merged files before and after
+    #[serde(default)]
+    pub bytes_in: u64,
+    #[serde(default)]
+    pub bytes_out: u64,
 }
 
 pub trait Sink: Send + Sync {
@@ -81,6 +91,7 @@ pub fn run(jobs: &[Job], settings: &Settings, control: &Arc<Control>, sink: &dyn
     let total_bytes: u64 = jobs.iter().map(|j| j.input_size.max(1)).sum();
     let mut done_bytes = 0u64;
     let (mut succeeded, mut failed) = (0, 0);
+    let (mut all_in, mut all_out) = (0u64, 0u64);
 
     for (index, job) in jobs.iter().enumerate() {
         if control.cancelled() {
@@ -105,19 +116,29 @@ pub fn run(jobs: &[Job], settings: &Settings, control: &Arc<Control>, sink: &dyn
 
         let file_start = Instant::now();
         let mut warnings = Vec::new();
-        let result = if job.extract.is_empty() {
+        let result = if job.edit {
+            edit(job, settings, control, &report, &mut warnings)
+        } else if job.extract.is_empty() {
             merge(job, settings, control, &report, &mut warnings).and_then(|_| finish(job, settings))
         } else {
             extract(job, settings, control, &report, &mut warnings)
         };
-        // Remove what was written, but never a file that was there before
-        if result.as_ref().is_err_and(|e| e != "already in the output folder, not overwritten") {
+        // Remove what was written, but never a file that was there before (an edited file is the original)
+        if !job.edit && result.as_ref().is_err_and(|e| e != "already in the output folder, not overwritten") {
             let _ = std::fs::remove_file(&job.work_output);
             for f in &job.extract {
                 let _ = std::fs::remove_file(f);
             }
         }
         let cancelled = control.cancelled();
+        let (bytes_in, bytes_out) = match (&result, job.extract.is_empty()) {
+            (Ok(_), true) => (job.input_size, std::fs::metadata(&job.output).map(|m| m.len()).unwrap_or(0)),
+            _ => (0, 0),
+        };
+        if bytes_out > 0 {
+            all_in += bytes_in;
+            all_out += bytes_out;
+        }
         match &result {
             Ok(_) => succeeded += 1,
             Err(_) if !cancelled => failed += 1,
@@ -135,11 +156,41 @@ pub fn run(jobs: &[Job], settings: &Settings, control: &Arc<Control>, sink: &dyn
             },
             warnings,
             secs: file_start.elapsed().as_secs(),
+            bytes_in,
+            bytes_out,
         }, job);
         done_bytes += job.input_size.max(1);
     }
 
-    Finished { succeeded, failed, cancelled: control.cancelled(), elapsed_secs: start.elapsed().as_secs() }
+    Finished { succeeded, failed, cancelled: control.cancelled(), elapsed_secs: start.elapsed().as_secs(), bytes_in: all_in, bytes_out: all_out }
+}
+
+/// mkvpropedit, next to mkvmerge
+pub fn mkvpropedit(mkvmerge: &Path) -> PathBuf {
+    mkvmerge.with_file_name(if cfg!(windows) { "mkvpropedit.exe" } else { "mkvpropedit" })
+}
+
+/// Changes names, languages and flags in place with mkvpropedit (a second, no copy), then renames when asked.
+fn edit(job: &Job, settings: &Settings, control: &Control, report: &dyn Fn(u32), warnings: &mut Vec<String>) -> Result<String, String> {
+    let (input, output) = (Path::new(&job.input), Path::new(&job.output));
+    let renamed = !output.to_string_lossy().eq_ignore_ascii_case(&input.to_string_lossy());
+    if renamed && output.exists() {
+        return Err(format!("{} already exists, original kept", file_name(&job.output)));
+    }
+    let exe = mkvpropedit(&settings.mkvmerge);
+    if !exe.is_file() {
+        return Err(format!("mkvpropedit was not found next to mkvmerge ({})", exe.display()));
+    }
+    tool(&exe, "mkvpropedit", &job.args, control, report, warnings)?;
+    let out = probe::probe(&settings.mkvmerge, input).map_err(|e| format!("edited file unreadable: {e}"))?;
+    if out.tracks.len() != job.expected_tracks {
+        return Err(format!("edited file has {} tracks instead of {}", out.tracks.len(), job.expected_tracks));
+    }
+    if renamed {
+        std::fs::rename(input, output).map_err(|e| format!("edited, but not renamed: {e}"))?;
+    }
+    report(100);
+    Ok("edited in place (mkvpropedit)".into())
 }
 
 fn file_name(path: &str) -> String {
@@ -203,6 +254,8 @@ fn tool(exe: &Path, what: &str, args: &[String], control: &Control, report: &dyn
             errors.push(e.trim().to_string());
         } else if let Some(w) = line.strip_prefix("#GUI#warning ") {
             warnings.push(w.trim().to_string());
+        } else if let Some(e) = line.strip_prefix("Error: ") {
+            errors.push(e.trim().to_string());
         }
     }
     let status = control.child.lock().unwrap().take().and_then(|mut c| c.wait().ok());
@@ -302,6 +355,41 @@ mod tests {
         assert_eq!(out.tracks.len(), 2);
         assert_eq!(out.tracks[1].name, "VF");
         assert!(!dir.join("~mkvbatch-Show.S01E04.tmp.mkv").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Names, language and flags changed in place with mkvpropedit, then renamed: needs MKVToolNix and ffmpeg.
+    #[test]
+    fn edits_a_real_file_in_place() {
+        let Some(mkvmerge) = probe::locate("") else { return };
+        let dir = std::env::temp_dir().join(format!("mkvbatch-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("Show.S01E02.mkv");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=2", "-f", "lavfi", "-i", "sine=d=2",
+                "-map", "0", "-map", "1", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-metadata:s:a:0", "language=eng"])
+            .arg(&src)
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            return;
+        }
+        let file = probe::probe(&mkvmerge, &src).unwrap();
+        let mut choices: Vec<TrackChoice> = file.tracks.iter().map(|t| TrackChoice { id: t.id, kind: t.kind, keep: true, orig_name: t.name.clone(), orig_lang: t.lang.clone(), name: t.name.clone(), lang: t.lang.clone(), default: true, forced: false }).collect();
+        choices[1].name = "VO".into();
+        choices[1].lang = "en-GB".into();
+        let opts = BatchOptions { replace_originals: true, rename_pattern: Some("Show - S01EXX".into()), ..Default::default() };
+        let plan = plan::build(&[file], &choices, &opts, |_| Some(u64::MAX));
+        assert!(plan.jobs[0].edit, "{:?}", plan.jobs[0]);
+        let sink = Collect(Mutex::new(Vec::new()));
+        let settings = Settings { mkvmerge: mkvmerge.clone(), replace_originals: true, use_recycle_bin: false };
+        let result = run(&plan.jobs, &settings, &Arc::new(Control::default()), &sink);
+        assert_eq!((result.succeeded, result.failed), (1, 0), "{}", sink.0.lock().unwrap().join("\n"));
+        assert!(result.bytes_in > 0 && result.bytes_out > 0);
+        let renamed = dir.join("Show - S01E02.mkv");
+        assert!(!src.exists() && renamed.exists());
+        let out = probe::probe(&mkvmerge, &renamed).unwrap();
+        assert_eq!((out.tracks[1].name.as_str(), out.tracks[1].lang.as_str()), ("VO", "en-GB"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

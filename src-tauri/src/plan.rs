@@ -67,6 +67,9 @@ pub struct Job {
     pub estimated_bytes: u64,
     /// Extraction: the files mkvextract writes (`args` are then mkvextract's); empty for a merge
     pub extract: Vec<String>,
+    /// Only names, languages or flags change and originals are replaced: mkvpropedit edits the file in place
+    /// (`args` are then mkvpropedit's, `work_output` is the input itself and must never be removed)
+    pub edit: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -182,6 +185,8 @@ fn build_items(items: &[(&MediaFile, &[TrackChoice])], audio_by: MatchBy, subs_b
             problem = Some("nothing to change".to_string());
             rows.last_mut().unwrap().problem = problem.clone();
         }
+        let edit = problem.is_none() && opts.replace_originals && in_place(file, &pairs);
+        let args = if edit { edit_arguments(input, &pairs) } else { args };
         if problem.is_some() {
             preview_args.get_or_insert(args);
             continue;
@@ -192,13 +197,14 @@ fn build_items(items: &[(&MediaFile, &[TrackChoice])], audio_by: MatchBy, subs_b
         jobs.push(Job {
             input: file.path.clone(),
             output: output.to_string_lossy().into_owned(),
-            work_output: work_output.to_string_lossy().into_owned(),
+            work_output: if edit { file.path.clone() } else { work_output.to_string_lossy().into_owned() },
             args,
             expected_tracks: pairs.len(),
             duration_ms: file.duration_ms,
             input_size: file.size,
-            estimated_bytes,
+            estimated_bytes: if edit { 0 } else { estimated_bytes },
             extract: Vec::new(),
+            edit,
         });
     }
 
@@ -210,7 +216,10 @@ fn build_items(items: &[(&MediaFile, &[TrackChoice])], audio_by: MatchBy, subs_b
 fn output_name(file: &MediaFile, pattern: Option<&str>) -> (String, Option<String>) {
     match pattern {
         Some(p) => match rename::episode_number(&file.name) {
-            Some(ep) => (rename::apply(p, ep).unwrap_or_else(|_| file.name.clone()), None),
+            Some(ep) => match rename::apply_with_season(p, ep, rename::season_number(&file.name)) {
+                Ok(name) => (name, None),
+                Err(e) => (file.name.clone(), Some(e)),
+            },
             None => (file.name.clone(), Some("no episode number in the name".to_string())),
         },
         None => (file.name.clone(), None),
@@ -373,6 +382,7 @@ pub fn build_external(
             input_size: file.size,
             estimated_bytes: file.size + extra,
             extract: Vec::new(),
+            edit: false,
         });
     }
     let disk = disk_needs(&jobs, opts, free_space);
@@ -381,6 +391,32 @@ pub fn build_external(
 
 /// A new file never overwrites one already in the output folder (an earlier result, or another file of the same name).
 /// When originals are replaced, the runner checks renamed outputs itself.
+/// Every track kept, in its place: only names, languages or flags can differ, which mkvpropedit changes in place.
+fn in_place(file: &MediaFile, pairs: &[(&TrackChoice, &Track)]) -> bool {
+    pairs.len() == file.tracks.len() && pairs.iter().map(|(_, t)| t.id).eq(file.tracks.iter().map(|t| t.id))
+}
+
+/// mkvpropedit arguments: "track:N" is the N-th track, mkvmerge's id + 1.
+fn edit_arguments(input: &Path, pairs: &[(&TrackChoice, &Track)]) -> Vec<String> {
+    let mut args = vec![input.to_string_lossy().into_owned()];
+    for (c, t) in pairs {
+        args.extend(["--edit".into(), format!("track:{}", t.id + 1)]);
+        if !c.lang.is_empty() {
+            args.extend(["--set".into(), format!("language={}", c.lang)]);
+        }
+        if c.name.is_empty() {
+            args.extend(["--delete".into(), "name".into()]);
+        } else {
+            args.extend(["--set".into(), format!("name={}", c.name)]);
+        }
+        args.extend(["--set".into(), format!("flag-default={}", u8::from(c.default))]);
+        if c.kind == Kind::Subtitles {
+            args.extend(["--set".into(), format!("flag-forced={}", u8::from(c.forced))]);
+        }
+    }
+    args
+}
+
 /// Same name, every track kept in its place with the same name, language and flags: the merge would rewrite the file as it is.
 fn unchanged(file: &MediaFile, pairs: &[(&TrackChoice, &Track)], out_name: &str) -> bool {
     out_name == file.name
@@ -596,20 +632,41 @@ mod tests {
     }
 
     #[test]
+    fn edits_in_place_when_only_names_languages_or_flags_change() {
+        let r = reference();
+        let mut choices: Vec<TrackChoice> = r.iter().map(|t| choice(t, true)).collect();
+        choices[1].name = String::new();
+        choices[3].forced = true;
+        let files = [file("D:/S/E01.mkv", r.clone())];
+        let opts = BatchOptions { replace_originals: true, ..Default::default() };
+        let plan = build(&files, &choices, &opts, |_| Some(u64::MAX));
+        let job = &plan.jobs[0];
+        assert!(job.edit && job.estimated_bytes == 0 && job.work_output == "D:/S/E01.mkv");
+        let a = job.args.join(" ");
+        assert!(a.starts_with("D:/S/E01.mkv --edit track:1 --set language=und --delete name --set flag-default=0"), "{a}");
+        assert!(a.contains("--edit track:4 --set language=fr --set name=FR Forced --set flag-default=0 --set flag-forced=1"), "{a}");
+        // Writing to an output folder, or dropping a track, needs mkvmerge
+        assert!(!build(&files, &choices, &BatchOptions::default(), |_| Some(u64::MAX)).jobs[0].edit);
+        choices[2].keep = false;
+        assert!(!build(&files, &choices, &opts, |_| Some(u64::MAX)).jobs[0].edit);
+    }
+
+    #[test]
     fn replace_mode_writes_next_to_the_original_and_counts_space() {
         let r = reference();
-        let choices: Vec<TrackChoice> = r.iter().map(|t| choice(t, true)).collect();
+        let mut choices: Vec<TrackChoice> = r.iter().map(|t| choice(t, true)).collect();
+        choices[2].keep = false;
         let files = [file("D:/S/E01.mkv", r.clone()), file("D:/S/E02.mkv", r.clone())];
         let mut opts = BatchOptions { replace_originals: true, use_recycle_bin: false, ..Default::default() };
-        let plan = build(&files, &choices, &opts, |_| Some(600));
+        let plan = build(&files, &choices, &opts, |_| Some(500));
         let job = &plan.jobs[0];
         assert!(job.work_output.replace('\\', "/").ends_with("S/~mkvbatch-E01.tmp.mkv"));
         assert!(job.output.replace('\\', "/").ends_with("S/E01.mkv"));
-        assert_eq!(plan.disk[0].needed, 505);
+        assert_eq!(plan.disk[0].needed, 404);
         assert!(plan.disk[0].ok);
         opts.use_recycle_bin = true;
-        let plan = build(&files, &choices, &opts, |_| Some(600));
-        assert_eq!(plan.disk[0].needed, 1010);
+        let plan = build(&files, &choices, &opts, |_| Some(500));
+        assert_eq!(plan.disk[0].needed, 808);
         assert!(!plan.disk[0].ok);
     }
 

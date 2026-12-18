@@ -22,6 +22,8 @@ pub struct Settings {
     pub tour_done: bool,
     /// Unix seconds
     pub last_update_check: u64,
+    /// Folders are opened with their subfolders (a whole series)
+    pub subfolders: bool,
 }
 
 impl Default for Settings {
@@ -39,6 +41,7 @@ impl Default for Settings {
             check_updates: true,
             tour_done: false,
             last_update_check: 0,
+            subfolders: false,
         }
     }
 }

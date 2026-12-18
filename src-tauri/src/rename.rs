@@ -61,6 +61,56 @@ pub fn episode_number(file_name: &str) -> Option<u32> {
     None
 }
 
+/// Season number found in a file name: S02E05 or 2x05.
+pub fn season_number(file_name: &str) -> Option<u32> {
+    let s: Vec<char> = file_name.to_lowercase().chars().collect();
+    let boundary = |i: usize| i == 0 || !s[i - 1].is_ascii_alphanumeric();
+    for i in 0..s.len() {
+        if s[i] == 's' && boundary(i) {
+            let n = s[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+            if (1..=2).contains(&n) {
+                let mut j = i + 1 + n;
+                while j < s.len() && matches!(s[j], ' ' | '.' | '_' | '-') {
+                    j += 1;
+                }
+                if j + 1 < s.len() && s[j] == 'e' && s[j + 1].is_ascii_digit() {
+                    return s[i + 1..i + 1 + n].iter().collect::<String>().parse().ok();
+                }
+            }
+        }
+    }
+    for i in 1..s.len() {
+        if s[i] == 'x' && s[i - 1].is_ascii_digit() && s.get(i + 1).is_some_and(|c| c.is_ascii_digit()) {
+            let start = (0..i).rev().take_while(|&k| s[k].is_ascii_digit()).last().unwrap_or(i);
+            if boundary(start) && i - start <= 2 {
+                return s[start..i].iter().collect::<String>().parse().ok();
+            }
+        }
+    }
+    None
+}
+
+/// Season placeholder: a run of at least two X right after an S, before the episode's ("Show - SXXEXX").
+fn season_placeholder(pattern: &str) -> Option<(usize, usize)> {
+    let (ep_start, _) = placeholder(pattern)?;
+    let b = pattern.as_bytes();
+    let mut i = 0;
+    while i < ep_start {
+        if b[i] == b'X' && i > 0 && b[i - 1] == b'S' {
+            let start = i;
+            while i < ep_start && b[i] == b'X' {
+                i += 1;
+            }
+            if i - start >= 2 {
+                return Some((start, i - start));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
 /// Position and length of the episode placeholder: the last run of at least two uppercase X.
 fn placeholder(pattern: &str) -> Option<(usize, usize)> {
     let b = pattern.as_bytes();
@@ -96,11 +146,21 @@ pub fn validate_pattern(pattern: &str) -> Result<(), String> {
 }
 
 /// File name (with .mkv) for an episode, e.g. ("Show - S01EXX", 5) → "Show - S01E05.mkv".
+#[cfg(test)]
 pub fn apply(pattern: &str, episode: u32) -> Result<String, String> {
+    apply_with_season(pattern, episode, None)
+}
+
+/// Same, with the season when the pattern has SXX: ("Show - SXXEXX", 5, Some(2)) → "Show - S02E05.mkv".
+pub fn apply_with_season(pattern: &str, episode: u32, season: Option<u32>) -> Result<String, String> {
     validate_pattern(pattern)?;
-    let (start, len) = placeholder(pattern).unwrap();
     let pattern = pattern.trim_end();
-    let stem = format!("{}{:0len$}{}", &pattern[..start], episode, &pattern[start + len..], len = len);
+    let (start, len) = placeholder(pattern).unwrap();
+    let mut stem = format!("{}{:0len$}{}", &pattern[..start], episode, &pattern[start + len..], len = len);
+    if let Some((s_start, s_len)) = season_placeholder(pattern) {
+        let season = season.ok_or("no season number in the name")?;
+        stem = format!("{}{:0len$}{}", &stem[..s_start], season, &stem[s_start + s_len..], len = s_len);
+    }
     Ok(format!("{}.mkv", stem.trim()))
 }
 
@@ -127,6 +187,18 @@ mod tests {
         assert_eq!(apply("The X-Files - S01EXX", 12).unwrap(), "The X-Files - S01E12.mkv");
         assert_eq!(apply("Anime - XXX", 7).unwrap(), "Anime - 007.mkv");
         assert_eq!(apply("Show S01EXX ", 1).unwrap(), "Show S01E01.mkv");
+        assert_eq!(apply_with_season("Show - SXXEXX", 5, Some(2)).unwrap(), "Show - S02E05.mkv");
+        assert_eq!(apply_with_season("The X-Files SXXEXXX", 7, Some(10)).unwrap(), "The X-Files S10E007.mkv");
+        assert!(apply_with_season("Show - SXXEXX", 5, None).is_err());
+    }
+
+    #[test]
+    fn finds_season_numbers() {
+        assert_eq!(season_number("Northwind.S02E05.2160p.mkv"), Some(2));
+        assert_eq!(season_number("show s1.e12.mkv"), Some(1));
+        assert_eq!(season_number("show 3x07 hdtv.mkv"), Some(3));
+        assert_eq!(season_number("Anime - Ep 09.mkv"), None);
+        assert_eq!(season_number("Movie 1920x1080.mkv"), None);
     }
 
     #[test]

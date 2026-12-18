@@ -6,7 +6,7 @@
   import { onMount } from "svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, formatBytes, formatDuration, rowsOf, toChoices, type MediaFile, type Row, type Settings } from "./api";
+  import { api, formatBytes, formatDuration, rowsOf, subFolder, toChoices, type MediaFile, type Row, type Settings } from "./api";
   import { run } from "./run.svelte";
   import TrackTable from "./TrackTable.svelte";
   import MergePanel from "./MergePanel.svelte";
@@ -149,7 +149,7 @@
       {@const similar = items.filter((i) => i !== item && i.key === item.key).length}
       <button class="fhead" onclick={() => (item.open = !item.open)} aria-expanded={item.open}>
         <span class="chev">{item.open ? "▾" : "▸"}</span>
-        <span class="fname">{item.file.name}</span>
+        <span class="fname">{#if subFolder(folder, item.file.path)}<span class="sub">{subFolder(folder, item.file.path)} ›</span> {/if}{item.file.name}</span>
         {#if item.key !== majority}<span class="badge" style="color: var(--warn)">{t("different tracks")}</span>{/if}
         <span class="d">{formatDuration(item.file.durationMs / 1000)} · {formatBytes(item.file.size)}</span>
         <span class="d kept">{t("{n}/{total} tracks kept", { n: item.rows.filter((r) => r.keep).length, total: item.rows.length })}</span>
@@ -205,6 +205,7 @@
   .fhead { width: 100%; display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 44px; border: 0; border-bottom: 1px solid var(--line); background: var(--card2); cursor: pointer; text-align: left; font-size: 14px; }
   .fhead:hover { filter: brightness(1.1); }
   .chev { color: var(--tx3); width: 12px; }
+  .sub { color: var(--tx3); font-weight: 400; }
   .fname { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kept { min-width: 120px; text-align: right; }
   .tracks { border-bottom: 1px solid var(--line); }

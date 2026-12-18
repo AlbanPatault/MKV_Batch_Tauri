@@ -36,6 +36,11 @@ struct AppState {
 }
 
 impl AppState {
+    /// Folders are opened with their subfolders (a whole series)
+    fn deep(&self) -> bool {
+        self.settings.lock().unwrap().subfolders
+    }
+
     fn mkvmerge(&self) -> Result<PathBuf, String> {
         probe::locate(&self.settings.lock().unwrap().mkvmerge_path)
             .ok_or_else(|| "mkvmerge was not found: install MKVToolNix or set its path in Settings".to_string())
@@ -120,13 +125,14 @@ async fn open_path(state: AppStateRef<'_>, path: String) -> Result<Opened, Strin
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
+        let deep = state.deep();
         let (folder, reference) = if p.is_dir() {
-            let first = probe::list_mkvs(p).into_iter().next().ok_or("no MKV file in this folder")?;
+            let first = probe::list_mkvs_in(p, deep).into_iter().next().ok_or("no MKV file in this folder")?;
             (p.to_path_buf(), first)
         } else {
             (p.parent().unwrap_or(Path::new(".")).to_path_buf(), p.to_path_buf())
         };
-        let files: Vec<String> = probe::list_mkvs(&folder).iter().map(|f| f.to_string_lossy().into_owned()).collect();
+        let files: Vec<String> = probe::list_mkvs_in(&folder, deep).iter().map(|f| f.to_string_lossy().into_owned()).collect();
         let exe = state.mkvmerge()?;
         let reference = state.read(&exe, &reference.to_string_lossy())?;
         let mut s = state.settings.lock().unwrap();
@@ -154,7 +160,7 @@ async fn read_folder(state: AppStateRef<'_>, path: String) -> Result<FolderConte
     tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
         let folder = if p.is_dir() { p.to_path_buf() } else { p.parent().unwrap_or(Path::new(".")).to_path_buf() };
-        let paths: Vec<String> = probe::list_mkvs(&folder).iter().map(|f| f.to_string_lossy().into_owned()).collect();
+        let paths: Vec<String> = probe::list_mkvs_in(&folder, state.deep()).iter().map(|f| f.to_string_lossy().into_owned()).collect();
         if paths.is_empty() {
             return Err("no MKV file in this folder".to_string());
         }
@@ -247,7 +253,7 @@ fn make_plan(state: &Arc<AppState>, request: &Request, options: &BatchOptions) -
             (plan::build_each(&ok, options, free), unreadable)
         }
         Request::External { folder, choices, own, order } => {
-            let pairing = external::scan(Path::new(folder));
+            let pairing = external::scan_in(Path::new(folder), state.deep());
             let paths: Vec<String> = pairing.videos.iter().map(|v| v.path.clone()).collect();
             let read = state.read_all(&paths)?;
             let mut unreadable = Vec::new();
@@ -281,6 +287,8 @@ fn make_plan(state: &Arc<AppState>, request: &Request, options: &BatchOptions) -
     let mut exe = state.mkvmerge()?;
     if request.is_extract() {
         exe = extract::mkvextract(&exe);
+    } else if plan.jobs.first().is_some_and(|j| j.edit) {
+        exe = runner::mkvpropedit(&exe);
     }
     let args = plan.jobs.first().map(|j| &j.args).or(plan.preview_args.as_ref());
     let command = args.map(|a| plan::display_command(&exe.to_string_lossy(), a)).unwrap_or_default();
@@ -296,11 +304,12 @@ async fn plan_batch(state: AppStateRef<'_>, files: Vec<String>, choices: Vec<Tra
 
 /// Videos of a folder (or of a dropped file's folder) with the subtitle and audio files that go with them.
 #[tauri::command]
-async fn scan_external(path: String) -> Result<external::Pairing, String> {
+async fn scan_external(state: AppStateRef<'_>, path: String) -> Result<external::Pairing, String> {
+    let deep = state.deep();
     tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
         let folder = if p.is_dir() { p.to_path_buf() } else { p.parent().unwrap_or(Path::new(".")).to_path_buf() };
-        let pairing = external::scan(&folder);
+        let pairing = external::scan_in(&folder, deep);
         if pairing.videos.is_empty() {
             return Err("no MKV file in this folder".to_string());
         }
@@ -417,7 +426,13 @@ impl runner::Sink for EventSink {
     }
     fn file_done(&self, d: &runner::FileDone, job: &plan::Job) {
         let _ = self.app.emit("merge-file-done", d);
-        let exe = if job.extract.is_empty() { self.exe.clone() } else { extract::mkvextract(Path::new(&self.exe)).to_string_lossy().into_owned() };
+        let exe = if job.edit {
+            runner::mkvpropedit(Path::new(&self.exe)).to_string_lossy().into_owned()
+        } else if job.extract.is_empty() {
+            self.exe.clone()
+        } else {
+            extract::mkvextract(Path::new(&self.exe)).to_string_lossy().into_owned()
+        };
         let command = plan::display_command(&exe, &job.args);
         self.log.lock().unwrap().files.push(log::FileLog { done: d.clone(), command });
     }
@@ -548,6 +563,7 @@ async fn start_queue(app: AppHandle, state: AppStateRef<'_>, entries: Vec<QueueE
     std::thread::spawn(move || {
         let start = std::time::Instant::now();
         let (mut succeeded, mut failed) = (0, 0);
+        let (mut bytes_in, mut bytes_out) = (0u64, 0u64);
         let emit = |index, state, message: String, f: Option<&runner::Finished>, skipped| {
             let (succeeded, failed) = f.map(|f| (f.succeeded, f.failed)).unwrap_or((0, 0));
             let _ = app.emit("queue-entry", EntryState { index, state, message, succeeded, failed, skipped });
@@ -587,10 +603,12 @@ async fn start_queue(app: AppHandle, state: AppStateRef<'_>, entries: Vec<QueueE
             sink.close(&state, &f);
             succeeded += f.succeeded;
             failed += f.failed;
+            bytes_in += f.bytes_in;
+            bytes_out += f.bytes_out;
             let st = if f.cancelled { "cancelled" } else if f.failed > 0 { "failed" } else { "done" };
             emit(index, st, String::new(), Some(&f), skipped);
         }
-        let finished = runner::Finished { succeeded, failed, cancelled: control.cancelled(), elapsed_secs: start.elapsed().as_secs() };
+        let finished = runner::Finished { succeeded, failed, cancelled: control.cancelled(), elapsed_secs: start.elapsed().as_secs(), bytes_in, bytes_out };
         end_run(&app, &state, &finished, Some("queue"));
 
         // Sleep or shut down, after a delay the user can use to cancel
@@ -648,6 +666,20 @@ fn show_main(w: &tauri::WebviewWindow) {
     let _ = w.maximize();
     let _ = w.show();
     let _ = w.set_focus();
+}
+
+/// Downloads the new version, puts it in place of this exe and starts it.
+#[tauri::command]
+async fn install_update(app: AppHandle, state: AppStateRef<'_>) -> Result<(), String> {
+    if state.running.lock().unwrap().is_some() {
+        return Err("a merge is running".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let path = exe.clone();
+    tauri::async_runtime::spawn_blocking(move || update::install(&path, env!("CARGO_PKG_VERSION"))).await.map_err(|e| e.to_string())??;
+    std::process::Command::new(&exe).spawn().map_err(|e| format!("updated; start it again by hand ({e})"))?;
+    app.exit(0);
+    Ok(())
 }
 
 /// After the user confirmed closing during a merge: stops it, lets the runner remove its unfinished file, then quits.
@@ -710,6 +742,9 @@ pub fn run() {
             let settings_path = app.path().app_config_dir()?.join("settings.json");
             let settings = Settings::load(&settings_path);
             let logs_dir = app.path().app_config_dir()?.join("logs");
+            if let Ok(exe) = std::env::current_exe() {
+                update::clean_up(&exe);
+            }
             // Shown by the page once drawn; shown anyway after a while if the page never says so
             if let Some(w) = app.get_webview_window("main") {
                 std::thread::spawn(move || {
@@ -720,7 +755,7 @@ pub fn run() {
             app.manage(Arc::new(AppState { settings_path, logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false) }));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, mkvmerge_info, open_path, read_folder, plan_batch, plan_folder, start_batch, start_folder, scan_external, read_file, plan_extract, start_extract, plan_external, start_external, start_queue, cancel_batch, cancel_end_action, list_logs, clear_logs, open_logs_folder, set_ui_language, check_update, open_releases_page, window_ready, quit_app])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, mkvmerge_info, open_path, read_folder, plan_batch, plan_folder, start_batch, start_folder, scan_external, read_file, plan_extract, start_extract, plan_external, start_external, start_queue, cancel_batch, cancel_end_action, list_logs, clear_logs, open_logs_folder, set_ui_language, check_update, install_update, open_releases_page, window_ready, quit_app])
         .on_window_event(|window, event| {
             // Closing during a merge would leave mkvmerge running and a half-written file: ask first
             // A red bar left by failed files goes once the window is looked at

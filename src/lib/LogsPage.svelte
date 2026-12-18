@@ -3,7 +3,7 @@
   // Logs: every run, newest first, with what happened to each file.
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { api, formatDuration, type RunLog, type FileLog } from "./api";
+  import { api, formatBytes, formatDuration, sizeChange, type RunLog, type FileLog } from "./api";
 
   let { active = false }: { active?: boolean } = $props();
 
@@ -44,6 +44,12 @@
 
   const date = (id: number) => new Date(id).toLocaleString(i18n.lang, { dateStyle: "medium", timeStyle: "short" });
 
+  function savedLine(l: RunLog): string {
+    const c = sizeChange(l.finished?.bytesIn, l.finished?.bytesOut);
+    if (!c) return "";
+    return ` · ${formatBytes(l.finished!.bytesIn!)} → ${formatBytes(l.finished!.bytesOut!)} (${c.saved ? t("{size} saved (−{pct}%)", { size: c.amount, pct: c.pct }) : t("{size} bigger (+{pct}%)", { size: c.amount, pct: c.pct })})`;
+  }
+
   function summary(l: RunLog): { text: string; color: string } {
     if (l.error) return { text: t("not run"), color: "var(--err)" };
     const f = l.finished;
@@ -82,7 +88,7 @@
       `mkvmerge: ${l.mkvmerge}`,
     ];
     if (l.error) lines.push(`Not run: ${l.error}`);
-    if (l.finished) lines.push(`Result: ${summary(l).text}, in ${formatDuration(l.finished.elapsedSecs)}`);
+    if (l.finished) lines.push(`Result: ${summary(l).text}, in ${formatDuration(l.finished.elapsedSecs)}${savedLine(l)}`);
     for (const f of l.files) {
       lines.push("", `${f.ok ? "OK  " : "FAIL"} ${f.file} → ${f.output} (${formatDuration(f.secs ?? 0)}): ${f.message}`);
       for (const w of f.warnings ?? []) lines.push(`     warning: ${w}`);
@@ -149,7 +155,7 @@
           <div class="info">
             <div class="t">{sourceText(l.source)} · {date(l.id)}</div>
             <div class="d ell" title={l.folder}>{l.folder}</div>
-            <div class="d">{optionsLine(l.options)}{l.finished ? ` · ${formatDuration(l.finished.elapsedSecs)}` : ""}</div>
+            <div class="d">{optionsLine(l.options)}{l.finished ? ` · ${formatDuration(l.finished.elapsedSecs)}` : ""}{savedLine(l)}</div>
           </div>
           <button class="btn" onclick={() => copy(report(l), "report")}>{copied === "report" ? t("Copied") : t("Copy report")}</button>
         </div>
@@ -167,6 +173,7 @@
                 <span class="fn" title={f.file}>{f.file}</span>
                 <span class="d ell" title={f.output}>→ {base(f.output)}</span>
                 <span class="msgtxt" style="color: {f.ok ? 'var(--tx2)' : st.color}" title={tm(f.message)}>{tm(f.message)}</span>
+                <span class="d" title={t("Size before → after")}>{f.bytesIn && f.bytesOut ? `${formatBytes(f.bytesIn)} → ${formatBytes(f.bytesOut)}` : ""}</span>
                 <span class="d">{formatDuration(f.secs ?? 0)}</span>
               </summary>
               <div class="more">
@@ -206,7 +213,7 @@
   .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .files { overflow: auto; flex: 1 1 0; min-height: 0; border-top: 1px solid var(--line); }
   .file { border-bottom: 1px solid var(--line); }
-  .file summary { display: grid; grid-template-columns: 18px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr) 60px; gap: 10px; align-items: center; padding: 7px 4px; cursor: pointer; list-style: none; font-size: 13px; }
+  .file summary { display: grid; grid-template-columns: 18px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.2fr) 130px 60px; gap: 10px; align-items: center; padding: 7px 4px; cursor: pointer; list-style: none; font-size: 13px; }
   .file summary::-webkit-details-marker { display: none; }
   .file[open] summary { background: var(--card2); }
   .ic { font-weight: 700; text-align: center; }

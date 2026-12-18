@@ -180,6 +180,8 @@ export interface Settings {
   lastUpdateCheck: number;
   /** The Batch tour was seen (finished or skipped) */
   tourDone: boolean;
+  /** Folders are opened with their subfolders (a whole series) */
+  subfolders: boolean;
 }
 
 export interface TourStep {
@@ -207,6 +209,9 @@ export interface FileDone {
   message: string;
   warnings: string[];
   secs: number;
+  /** Size before and after, for a merged or edited file (0 otherwise) */
+  bytesIn?: number;
+  bytesOut?: number;
 }
 
 export interface FileLog extends FileDone {
@@ -230,6 +235,9 @@ export interface Finished {
   failed: number;
   cancelled: boolean;
   elapsedSecs: number;
+  /** Total size of the merged files before and after */
+  bytesIn?: number;
+  bytesOut?: number;
 }
 
 export const api = {
@@ -259,6 +267,8 @@ export const api = {
   setUiLanguage: (lang: string) => invoke<void>("set_ui_language", { lang }),
   checkUpdate: () => invoke<UpdateInfo>("check_update"),
   openReleasesPage: () => invoke<void>("open_releases_page"),
+  /** Downloads the new version, replaces the exe and restarts */
+  installUpdate: () => invoke<void>("install_update"),
   quitApp: () => invoke<void>("quit_app"),
   windowReady: () => invoke<void>("window_ready"),
   clearLogs: () => invoke<void>("clear_logs"),
@@ -270,6 +280,20 @@ export function formatBytes(n: number): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
   if (n >= 1e6) return `${(n / 1e6).toFixed(0)} MB`;
   return `${Math.max(1, Math.round(n / 1e3))} KB`;
+}
+
+/** "1.2 GB saved (−18%)", or how much bigger; null when sizes are unknown */
+export function sizeChange(bytesIn = 0, bytesOut = 0): { saved: boolean; amount: string; pct: number } | null {
+  if (!bytesIn || !bytesOut) return null;
+  const diff = bytesIn - bytesOut;
+  return { saved: diff >= 0, amount: formatBytes(Math.abs(diff)), pct: Math.round((Math.abs(diff) / bytesIn) * 100) };
+}
+
+/** Subfolder of `path` under `root` ("Season 2"), empty when it is directly in it */
+export function subFolder(root: string, path: string): string {
+  const dir = parentFolder(path);
+  const r = root.replace(/[\\/]+$/, "");
+  return dir.length > r.length && dir.toLowerCase().startsWith(r.toLowerCase()) ? dir.slice(r.length + 1) : "";
 }
 
 export function formatDuration(secs: number): string {

@@ -26,6 +26,7 @@ trash = "5.4.2"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-dialog = "2.9.0"
 ureq = { version = "3", features = ["json"] }
+sha2 = "0.11.3"
 
 
 # Smaller target/ folder while developing

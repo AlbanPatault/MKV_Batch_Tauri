@@ -23,7 +23,8 @@ MKV Batch is a desktop front end for [mkvmerge and mkvextract](https://mkvtoolni
 - **Folder**: every file of a folder with its own track table, for seasons where the files differ. Files that don't match the others are flagged, and you can apply one file's choices to all the files with the same tracks.
 - **External tracks**: add `.srt`, `.ass`, `.sup`, `.ac3`… files that sit next to the videos (`Ep01.fr.srt`, `Ep01.en.forced.srt` → `Ep01.mkv`). Added tracks appear in the video's track table, marked *Added*, and can be ordered among its own tracks. Videos that lack a file are listed and skipped.
 - **Extract**: take tracks, chapters (XML) and attachments (fonts, covers) out of one file or a whole folder with mkvextract.
-- **Rename** the output files with a pattern: `Show - S01EXX` turns `show.s01e05.1080p.mkv` into `Show - S01E05.mkv`.
+- **Rename** the output files with a pattern: `Show - S01EXX` turns `show.s01e05.1080p.mkv` into `Show - S01E05.mkv`, and `Show - SXXEXX` takes the season from each name too.
+- **Whole series**: with *Open folders with their subfolders* in Settings, the MKVs of `Season 1`, `Season 2`… are opened together; each season folder gets its own output.
 - **Queue** several jobs and run them in a row. **Logs** keep the last 200 runs, with the exact command for every file.
 - **Command preview** shows the mkvmerge command that will run.
 
@@ -33,12 +34,14 @@ MKV Batch is a desktop front end for [mkvmerge and mkvextract](https://mkvtoolni
 - When **Replace the originals** is on, each new file is checked first (same tracks, same duration) before the original goes to the Recycle Bin.
 - A file the merge would not change is skipped instead of being rewritten.
 - Free disk space is checked before starting. Stopping a run removes the half-written file.
+- When originals are replaced and only names, languages or flags change, the file is edited in place with **mkvpropedit**: a second per file instead of a full copy.
+- Each run ends with a summary of the space saved (also in Logs).
 
 ### And also
 
 - Dark and light themes, English and French.
 - Taskbar progress and a Windows notification when a long batch ends.
-- Optional daily check for a new release on GitHub. Nothing is downloaded without you.
+- Optional daily check for a new release on GitHub. **Install and restart** downloads it (size and SHA-256 checked) and replaces the exe; nothing is downloaded without you.
 - A short guided tour of the Batch page at first launch.
 
 ## Screenshots
@@ -52,7 +55,7 @@ MKV Batch is a desktop front end for [mkvmerge and mkvextract](https://mkvtoolni
 ## Requirements
 
 - Windows 10 or 11, 64-bit. WebView2 is already part of Windows 11 and of up-to-date Windows 10.
-- [MKVToolNix](https://mkvtoolnix.download/downloads.html). MKV Batch looks for `mkvmerge.exe` next to itself, in the usual install folders, then on the `PATH`; you can also pick it in Settings. `mkvextract.exe` is taken from the same folder.
+- [MKVToolNix](https://mkvtoolnix.download/downloads.html). MKV Batch looks for `mkvmerge.exe` next to itself, in the usual install folders, then on the `PATH`; you can also pick it in Settings. `mkvextract.exe` and `mkvpropedit.exe` are taken from the same folder.
 
 Download `MKV-Batch-<version>.exe` from the [releases](https://github.com/AlbanPatault/MKV_Batch_Tauri/releases/latest) and run it. Settings and logs are stored in `%APPDATA%\com.albanpatault.mkvbatch`.
 
@@ -68,6 +71,8 @@ cargo test --manifest-path src-tauri/Cargo.toml    # Rust tests (some need MKVTo
 npm run check && npm run check:i18n                # type check, missing French texts
 npm run tauri build -- --no-bundle                 # src-tauri/target/release/mkv-batch.exe
 ```
+
+Pushing a `v*` tag builds the exe on GitHub Actions and attaches it to the release; every push runs the checks and tests.
 
 `node scripts/screenshots.mjs` retakes the screenshots above from `npm run dev`, using Microsoft Edge.
 

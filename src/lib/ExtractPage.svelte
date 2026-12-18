@@ -4,7 +4,7 @@
   import { onMount } from "svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, rowsOf, toChoices, type MediaFile, type MergeRequest, type Selection, type Settings } from "./api";
+  import { api, rowsOf, subFolder, toChoices, type MediaFile, type MergeRequest, type Selection, type Settings } from "./api";
   import { t, tm } from "./i18n.svelte";
   import { run } from "./run.svelte";
   import MergePanel from "./MergePanel.svelte";
@@ -182,7 +182,7 @@
         {@const n = count(item.sel)}
         <button class="fhead" onclick={() => (item.open = !item.open)} aria-expanded={item.open}>
           <span class="caret" class:open={item.open}>›</span>
-          <span class="fname ell">{item.file.name}</span>
+          <span class="fname ell">{#if subFolder(folder, item.file.path)}<span class="sub">{subFolder(folder, item.file.path)} ›</span> {/if}{item.file.name}</span>
           <span class="d">{n ? t("{n} selected", { n }) : t("nothing selected")}</span>
         </button>
         {#if item.open}
@@ -229,6 +229,7 @@
   .scroll { flex: 1 1 0; min-height: 160px; overflow: auto; }
   .fhead { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); background: var(--card2); color: var(--tx); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
   .fname { flex: 1; font-weight: 600; }
+  .sub { color: var(--tx3); font-weight: 400; }
   .caret { display: inline-block; width: 12px; transition: transform 0.15s; color: var(--tx3); }
   .caret.open { transform: rotate(90deg); }
   .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

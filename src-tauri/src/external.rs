@@ -136,6 +136,35 @@ fn short_label(lang: &str) -> String {
     }
 }
 
+/// `scan` of a folder, or of each of its folders that holds videos (a whole series), put together.
+pub fn scan_in(folder: &Path, deep: bool) -> Pairing {
+    if !deep {
+        return scan(folder);
+    }
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    for v in crate::probe::list_mkvs_in(folder, true) {
+        let d = v.parent().unwrap_or(folder).to_path_buf();
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    let mut all = Pairing { folder: folder.to_string_lossy().into_owned(), videos: Vec::new(), groups: Vec::new(), orphans: Vec::new() };
+    for d in dirs {
+        let p = scan(&d);
+        let prefix = d.strip_prefix(folder).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+        all.videos.extend(p.videos);
+        all.orphans.extend(p.orphans.into_iter().map(|o| if prefix.is_empty() { o } else { format!("{prefix}{}{o}", std::path::MAIN_SEPARATOR) }));
+        for g in p.groups {
+            match all.groups.iter_mut().find(|x| x.key == g.key) {
+                Some(x) => x.count += g.count,
+                None => all.groups.push(g),
+            }
+        }
+    }
+    all.groups.sort_by(|a, b| (a.kind != Kind::Audio).cmp(&(b.kind != Kind::Audio)).then(b.count.cmp(&a.count)).then(a.key.cmp(&b.key)));
+    all
+}
+
 pub fn scan(folder: &Path) -> Pairing {
     let videos: Vec<_> = list_mkvs(folder);
     let stems: Vec<String> = videos.iter().map(|v| v.file_stem().unwrap_or_default().to_string_lossy().into_owned()).collect();

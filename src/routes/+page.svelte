@@ -53,6 +53,20 @@
     }
   }
 
+  // New version: downloaded, checked, put in place of the exe, then the app restarts
+  let installing = $state(false);
+  let installError = $state("");
+  async function installUpdate() {
+    installing = true;
+    installError = "";
+    try {
+      await api.installUpdate();
+    } catch (e) {
+      installError = String(e);
+      installing = false;
+    }
+  }
+
   // Closing the window during a merge: Rust holds the window and asks here
   let confirmClose = $state(false);
   listen("close-requested", () => (confirmClose = true));
@@ -129,8 +143,10 @@
     {#if update?.newer && !updateDismissed}
       <div class="updatebar" role="status">
         <span style="flex: 1">{t("MKV Batch {v} is available (you have {cur}).", { v: update.latest ?? "", cur: update.current })}</span>
-        <button class="btn pri" onclick={() => api.openReleasesPage()}>{t("Download")}</button>
-        <button class="btn ghost" onclick={() => (updateDismissed = true)}>{t("Later")}</button>
+        {#if installError}<span style="color: var(--err)">{tm(installError)}</span>{/if}
+        <button class="btn ghost" onclick={() => api.openReleasesPage()}>{t("What's new")}</button>
+        <button class="btn pri" onclick={installUpdate} disabled={installing}>{installing ? t("Installing…") : t("Install and restart")}</button>
+        <button class="btn ghost" onclick={() => (updateDismissed = true)} disabled={installing}>{t("Later")}</button>
       </div>
     {/if}
     {#if mkvmergeError && ui.page !== "settings"}
@@ -196,6 +212,12 @@
               <button class="tog" class:on={settings.useRecycleBin} aria-label={t("Send replaced originals to the Recycle Bin")}
                 onclick={() => (settings!.useRecycleBin = !settings!.useRecycleBin)}><span></span></button>
             </div>
+            <div class="set">
+              <div style="flex: 1"><div class="t">{t("Open folders with their subfolders")}</div>
+                <div class="d">{t("For a whole series: the MKVs of Season 1, Season 2… are listed together. Each folder gets its own output subfolder; rename with \"Show - SXXEXX\" to keep the seasons apart.")}</div></div>
+              <button class="tog" class:on={settings.subfolders} aria-label={t("Open folders with their subfolders")}
+                onclick={() => (settings!.subfolders = !settings!.subfolders)}><span></span></button>
+            </div>
           </div>
         </section>
 
@@ -244,13 +266,14 @@
                 <div class="t">{t("Check for updates at startup")}</div>
                 <div class="d">
                   {#if checking}{t("checking…")}
+                  {:else if installError}<span style="color: var(--err)">{tm(installError)}</span>
                   {:else if updateError}<span style="color: var(--err)">{tm(updateError)}</span>
                   {:else if update?.newer}<span style="color: var(--acc)">{t("Version {v} is available.", { v: update.latest ?? "" })}</span>
                   {:else if update}{t("Version {cur} is up to date.", { cur: update.current })}
                   {:else}{t("Once a day, on GitHub. Nothing is downloaded without you.")}{/if}
                 </div>
               </div>
-              {#if update?.newer}<button class="btn pri" onclick={() => api.openReleasesPage()}>{t("Download")}</button>{/if}
+              {#if update?.newer}<button class="btn pri" onclick={installUpdate} disabled={installing}>{installing ? t("Installing…") : t("Install and restart")}</button>{/if}
               <button class="btn" onclick={() => checkUpdate(true)} disabled={checking}>{t("Check now")}</button>
               <button class="tog" class:on={settings.checkUpdates} aria-label={t("Check for updates at startup")}
                 onclick={() => (settings!.checkUpdates = !settings!.checkUpdates)}><span></span></button>

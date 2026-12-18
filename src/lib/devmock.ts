@@ -42,7 +42,7 @@ function planExtract(r: MergeRequest, o: BatchOptions) {
 
 let settings: Settings = {
   mkvmergePath: "", lastFolder: folder, outputDir: "", replaceOriginals: false, useRecycleBin: true, notify: true,
-  theme: "dark", language: "auto", checkUpdates: true, lastUpdateCheck: 0, tourDone: false, renamePattern: "Northwind - S02EXX",
+  theme: "dark", language: "auto", checkUpdates: true, lastUpdateCheck: 0, tourDone: false, subfolders: false, renamePattern: "Northwind - S02EXX",
 };
 
 function plan(list: string[], choices: TrackChoice[], o: BatchOptions) {
@@ -184,8 +184,8 @@ function simulate(jobs: { input: string; output: string }[]) {
   clearInterval(timer);
   timer = setInterval(() => {
     pct += 5; t += 1;
-    if (pct > 100) { emit("merge-file-done", { index: i, file: jobs[i].input, output: `${folder}\\output\\${jobs[i].output.split("\\").pop()}`, ok: true, message: "done" }); pct = 0; i++; }
-    if (i >= jobs.length) { clearInterval(timer); emit("merge-finished", { succeeded: i, failed: 0, cancelled: false, elapsedSecs: t * 4 }); return; }
+    if (pct > 100) { emit("merge-file-done", { index: i, file: jobs[i].input, output: `${folder}\\output\\${jobs[i].output.split("\\").pop()}`, ok: true, message: "done", bytesIn: 16.4e9, bytesOut: 12.1e9 }); pct = 0; i++; }
+    if (i >= jobs.length) { clearInterval(timer); emit("merge-finished", { succeeded: i, failed: 0, cancelled: false, elapsedSecs: t * 4, bytesIn: i * 16.4e9, bytesOut: i * 12.1e9 }); return; }
     const overall = (i + pct / 100) / jobs.length;
     emit("merge-progress", { index: i, total: jobs.length, file: jobs[i].input, filePct: pct, overallPermille: Math.round(overall * 1000), elapsedSecs: t * 4, etaSecs: Math.round((t * 4 * (1 - overall)) / Math.max(overall, 0.01)) });
   }, 120);
@@ -218,6 +218,7 @@ mockIPC(
       case "check_update": return location.search.includes("update") ? { current: "1.0.0", latest: "1.1.0", newer: true, notes: "" } : { current: "1.0.0", latest: "1.0.0", newer: false, notes: "" };
       case "open_releases_page": return null;
       case "quit_app": return null;
+      case "install_update": setTimeout(() => location.reload(), 1500); return null;
       case "window_ready": return null;
       case "clear_logs": logs = []; return null;
       case "open_logs_folder": return null;
