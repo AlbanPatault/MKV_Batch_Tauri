@@ -72,6 +72,18 @@ pub struct Job {
     pub edit: bool,
 }
 
+/// What starting the tools and reading the result cost, as the bytes copied meanwhile. An edit in place is only that.
+const FIXED_WORK: u64 = 100_000_000;
+
+impl Job {
+    /// How long the job takes compared with the others: the bytes read and written.
+    /// mkvmerge and "mkvextract tracks" read the whole file, whatever is kept; chapters and attachments are found directly.
+    pub fn work(&self) -> u64 {
+        let reads_all = !self.edit && (self.extract.is_empty() || self.args.get(1).is_some_and(|a| a == "tracks"));
+        FIXED_WORK + self.estimated_bytes + if reads_all { self.input_size } else { 0 }
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckRow {

@@ -3,6 +3,7 @@
 use crate::plan::Job;
 use crate::probe;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -17,7 +18,7 @@ pub struct Progress {
     pub total: usize,
     pub file: String,
     pub file_pct: u32,
-    /// 0..=1000, weighted by file size
+    /// 0..=1000, weighted by the work of each file
     pub overall_permille: u32,
     pub elapsed_secs: u64,
     pub eta_secs: Option<u64>,
@@ -86,10 +87,37 @@ pub struct Settings {
     pub use_recycle_bin: bool,
 }
 
+/// Progress of a run, in bytes of work (see `Job::work`).
+struct Estimate {
+    total: f64,
+    /// Files behind us, whatever became of them: the progress bar
+    passed: f64,
+    /// Work really done: a file that failed at once says nothing about the speed
+    worked: f64,
+}
+
+impl Estimate {
+    fn new(jobs: &[Job]) -> Self {
+        Estimate { total: jobs.iter().map(|j| j.work() as f64).sum(), passed: 0.0, worked: 0.0 }
+    }
+
+    /// (0 to 1, seconds left) while a job of this `work` is at `pct` %. No time given before 1 % of the work is done.
+    fn at(&self, work: u64, pct: u32, elapsed: f64) -> (f64, Option<u64>) {
+        let current = work as f64 * pct as f64 / 100.0;
+        let (position, worked) = (self.passed + current, self.worked + current);
+        let eta = (worked > self.total * 0.01).then(|| (elapsed * (self.total - position) / worked).round() as u64);
+        (position / self.total, eta)
+    }
+
+    fn file_done(&mut self, work: u64, pct: u32) {
+        self.passed += work as f64;
+        self.worked += work as f64 * pct as f64 / 100.0;
+    }
+}
+
 pub fn run(jobs: &[Job], settings: &Settings, control: &Arc<Control>, sink: &dyn Sink) -> Finished {
     let start = Instant::now();
-    let total_bytes: u64 = jobs.iter().map(|j| j.input_size.max(1)).sum();
-    let mut done_bytes = 0u64;
+    let mut estimate = Estimate::new(jobs);
     let (mut succeeded, mut failed) = (0, 0);
     let (mut all_in, mut all_out) = (0u64, 0u64);
 
@@ -98,10 +126,11 @@ pub fn run(jobs: &[Job], settings: &Settings, control: &Arc<Control>, sink: &dyn
             break;
         }
         let name = file_name(&job.input);
+        let reached = Cell::new(0);
         let report = |pct: u32| {
-            let overall = (done_bytes as f64 + job.input_size.max(1) as f64 * pct as f64 / 100.0) / total_bytes as f64;
+            reached.set(pct);
             let elapsed = start.elapsed().as_secs_f64();
-            let eta = (overall > 0.01).then(|| (elapsed * (1.0 - overall) / overall).round() as u64);
+            let (overall, eta) = estimate.at(job.work(), pct, elapsed);
             sink.progress(&Progress {
                 index,
                 total: jobs.len(),
@@ -144,11 +173,12 @@ pub fn run(jobs: &[Job], settings: &Settings, control: &Arc<Control>, sink: &dyn
             Err(_) if !cancelled => failed += 1,
             Err(_) => {}
         }
+        let ok = result.is_ok();
         sink.file_done(&FileDone {
             index,
             file: name,
             output: job.output.clone(),
-            ok: result.is_ok(),
+            ok,
             message: match result {
                 Ok(m) => m,
                 Err(_) if cancelled => "cancelled".into(),
@@ -159,7 +189,8 @@ pub fn run(jobs: &[Job], settings: &Settings, control: &Arc<Control>, sink: &dyn
             bytes_in,
             bytes_out,
         }, job);
-        done_bytes += job.input_size.max(1);
+        let pct = if ok { 100 } else { reached.get() };
+        estimate.file_done(job.work(), pct);
     }
 
     Finished { succeeded, failed, cancelled: control.cancelled(), elapsed_secs: start.elapsed().as_secs(), bytes_in: all_in, bytes_out: all_out }
@@ -311,6 +342,58 @@ mod tests {
         fn file_done(&self, d: &FileDone, _: &Job) {
             self.0.lock().unwrap().push(format!("d {} {} {}", d.index, d.ok, d.message));
         }
+    }
+
+    fn job(input_size: u64, estimated_bytes: u64, args: &[&str], extract: bool, edit: bool) -> Job {
+        Job {
+            input: "a.mkv".into(), output: "b.mkv".into(), work_output: "b.mkv".into(), args: args.iter().map(|a| a.to_string()).collect(),
+            expected_tracks: 1, duration_ms: 0, input_size, estimated_bytes, extract: if extract { vec!["x".into()] } else { vec![] }, edit,
+        }
+    }
+    const GB: u64 = 1_000_000_000;
+
+    #[test]
+    fn an_edit_weighs_little_beside_a_copy() {
+        let (copy, edit) = (job(10 * GB, 9 * GB, &[], false, false), job(10 * GB, 0, &[], false, true));
+        assert!(copy.work() > 100 * edit.work());
+        // The video left out is read but not written
+        assert!(job(10 * GB, GB, &[], false, false).work() < copy.work());
+        // Nine edits done in 5 s, then the only copy: nearly everything is left
+        let mut jobs = vec![edit; 9];
+        jobs.push(copy.clone());
+        let mut e = Estimate::new(&jobs);
+        for j in &jobs[..9] {
+            e.file_done(j.work(), 100);
+        }
+        let (done, eta) = e.at(copy.work(), 0, 5.0);
+        assert!(done < 0.05 && eta.unwrap() > 100, "{done} {eta:?}");
+        // Halfway through the copy, after 60 s: about as long again
+        let (done, eta) = e.at(copy.work(), 50, 60.0);
+        assert!((0.5..0.53).contains(&done) && (50..60).contains(&eta.unwrap()), "{done} {eta:?}");
+        e.file_done(copy.work(), 100);
+        assert_eq!(e.passed, e.total);
+    }
+
+    #[test]
+    fn extraction_reads_the_whole_file_only_for_tracks() {
+        let tracks = job(10 * GB, 1000, &["a.mkv", "tracks", "2:x.srt"], true, false);
+        let fonts = job(10 * GB, 1000, &["a.mkv", "attachments", "1:x.ttf"], true, false);
+        assert!(tracks.work() > 10 * GB && fonts.work() < GB);
+    }
+
+    #[test]
+    fn a_file_that_fails_at_once_does_not_shorten_the_time_left() {
+        let j = job(GB, GB, &[], false, false);
+        let mut e = Estimate::new(&vec![j.clone(); 4]);
+        e.file_done(j.work(), 100);
+        let before = e.at(j.work(), 0, 10.0);
+        assert_eq!(before, (0.25, Some(30)));
+        e.file_done(j.work(), 0);
+        assert_eq!(e.at(j.work(), 0, 10.0), (0.5, Some(20)));
+        // Nothing worked yet: no guess
+        let mut e = Estimate::new(&vec![j.clone(); 2]);
+        e.file_done(j.work(), 0);
+        assert_eq!(e.at(j.work(), 0, 1.0).1, None);
     }
 
     /// End-to-end on a real file: needs mkvmerge and ffmpeg, skipped when either is missing.
