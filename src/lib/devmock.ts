@@ -218,6 +218,8 @@ mockIPC(
       case "check_update": return location.search.includes("update") ? { current: "1.0.0", latest: "1.1.0", newer: true, notes: "" } : { current: "1.0.0", latest: "1.0.0", newer: false, notes: "" };
       case "open_releases_page": return null;
       case "quit_app": return null;
+      case "storage_info": return { portable: false, folder: "C:\\Users\\me\\AppData\\Roaming\\com.albanpatault.mkvbatch" };
+      case "set_portable": setTimeout(() => location.reload(), 500); return null;
       case "install_update": setTimeout(() => location.reload(), 1500); return null;
       case "window_ready": return null;
       case "clear_logs": logs = []; return null;

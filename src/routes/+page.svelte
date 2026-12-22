@@ -67,6 +67,24 @@
     }
   }
 
+  // Portable mode: data next to the exe. Changing it moves the data and restarts the app
+  let storage = $state<{ portable: boolean; folder: string } | null>(null);
+  let switching = $state(false);
+  let storageError = $state("");
+  api.storageInfo().then((s) => (storage = s)).catch(() => {});
+  async function setPortable(on: boolean) {
+    switching = true;
+    storageError = "";
+    try {
+      clearTimeout(saveTimer);
+      await api.saveSettings($state.snapshot(settings!));
+      await api.setPortable(on);
+    } catch (e) {
+      storageError = String(e);
+      switching = false;
+    }
+  }
+
   // Closing the window during a merge: Rust holds the window and asks here
   let confirmClose = $state(false);
   listen("close-requested", () => (confirmClose = true));
@@ -218,6 +236,17 @@
               <button class="tog" class:on={settings.subfolders} aria-label={t("Open folders with their subfolders")}
                 onclick={() => (settings!.subfolders = !settings!.subfolders)}><span></span></button>
             </div>
+            {#if storage}
+              <div class="set">
+                <div style="flex: 1; min-width: 0"><div class="t">{t("Portable mode")}</div>
+                  <div class="d">{storage.portable
+                    ? t("On: settings and logs are kept next to the app. Turning it off moves them to your Windows profile and removes the folder.")
+                    : t("Off: settings and logs are kept in your Windows profile. Turning it on moves them to a \"MKV Batch data\" folder next to the app, to carry it on a USB drive.")}</div>
+                  <div class="d" style="overflow-wrap: anywhere">{storage.folder}</div>
+                  {#if storageError}<div class="d" style="color: var(--err)">{tm(storageError)}</div>{/if}</div>
+                <button class="btn" onclick={() => setPortable(!storage!.portable)} disabled={switching}>{storage.portable ? t("Turn off and restart") : t("Turn on and restart")}</button>
+              </div>
+            {/if}
           </div>
         </section>
 

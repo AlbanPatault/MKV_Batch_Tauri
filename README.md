@@ -59,6 +59,14 @@ MKV Batch is a desktop front end for [mkvmerge and mkvextract](https://mkvtoolni
 
 Download `MKV-Batch-<version>.exe` from the [releases](https://github.com/AlbanPatault/MKV_Batch_Tauri/releases/latest) and run it. Settings and logs are stored in `%APPDATA%\com.albanpatault.mkvbatch`.
 
+### Portable mode
+
+*Settings › Files › Portable mode* moves settings, logs and WebView2 files to a `MKV Batch data` folder next to the exe, so you can carry the app on a USB drive. Turning it off moves them back and removes the folder.
+
+To leave nothing in the user profile from the very first start, create an empty `MKV Batch data` folder next to the exe before running it. If you already used the app without it, `%LOCALAPPDATA%\com.albanpatault.mkvbatch` (WebView2 cache) remains and can be deleted.
+
+If the folder cannot be written, the profile is used. On a network drive, WebView2 files stay in the profile, because WebView2 does not support network drives.
+
 ## Building from source
 
 Prerequisites: [Rust](https://rustup.rs/), [Node.js](https://nodejs.org/) and, on Windows, the MSVC C++ build tools.

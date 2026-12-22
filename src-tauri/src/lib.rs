@@ -5,6 +5,7 @@ mod log;
 mod update;
 mod model;
 mod plan;
+mod portable;
 mod probe;
 mod rename;
 mod runner;
@@ -24,6 +25,7 @@ use tauri_plugin_notification::NotificationExt;
 
 struct AppState {
     settings_path: PathBuf,
+    storage: portable::Storage,
     logs_dir: PathBuf,
     settings: Mutex<Settings>,
     /// Files already read, by path, with their modification time
@@ -682,6 +684,36 @@ async fn install_update(app: AppHandle, state: AppStateRef<'_>) -> Result<(), St
     Ok(())
 }
 
+#[derive(Serialize)]
+struct StorageInfo {
+    portable: bool,
+    folder: String,
+}
+
+#[tauri::command]
+fn storage_info(state: AppStateRef) -> StorageInfo {
+    StorageInfo { portable: state.storage.portable, folder: state.storage.data.to_string_lossy().into_owned() }
+}
+
+/// Moves settings and logs next to the exe (portable mode) or back to the user's profile, then restarts.
+#[tauri::command]
+fn set_portable(app: AppHandle, state: AppStateRef, on: bool) -> Result<(), String> {
+    if state.running.lock().unwrap().is_some() {
+        return Err("a merge is running".into());
+    }
+    if on == state.storage.portable {
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let profile = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    state.settings.lock().unwrap().save(&state.settings_path)?;
+    portable::switch(on, exe.parent().unwrap_or(Path::new(".")), &profile)?;
+    // The data has moved: quit even if the new start fails
+    let _ = std::process::Command::new(&exe).spawn();
+    app.exit(0);
+    Ok(())
+}
+
 /// After the user confirmed closing during a merge: stops it, lets the runner remove its unfinished file, then quits.
 #[tauri::command]
 fn quit_app(app: AppHandle, state: AppStateRef) {
@@ -739,23 +771,39 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            let settings_path = app.path().app_config_dir()?.join("settings.json");
+            let exe = std::env::current_exe()?;
+            update::clean_up(&exe);
+            let exe_dir = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
+            let storage = portable::locate(&exe_dir, &app.path().app_config_dir()?);
+            // WebView2 of the previous run may take a few seconds to let go of the folder
+            std::thread::spawn(move || {
+                for _ in 0..10 {
+                    if portable::clean_up(&exe_dir) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+            });
+            let settings_path = storage.data.join("settings.json");
             let settings = Settings::load(&settings_path);
-            let logs_dir = app.path().app_config_dir()?.join("logs");
-            if let Ok(exe) = std::env::current_exe() {
-                update::clean_up(&exe);
+            let logs_dir = storage.data.join("logs");
+            app.manage(Arc::new(AppState { settings_path, storage: storage.clone(), logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false) }));
+
+            // Created here and not by tauri.conf.json ("create": false), to choose where WebView2 keeps its files
+            let config = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
+            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            if let Some(dir) = storage.webview {
+                window = window.data_directory(dir);
             }
+            let w = window.build()?;
             // Shown by the page once drawn; shown anyway after a while if the page never says so
-            if let Some(w) = app.get_webview_window("main") {
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(4));
-                    show_main(&w);
-                });
-            }
-            app.manage(Arc::new(AppState { settings_path, logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false) }));
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                show_main(&w);
+            });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, mkvmerge_info, open_path, read_folder, plan_batch, plan_folder, start_batch, start_folder, scan_external, read_file, plan_extract, start_extract, plan_external, start_external, start_queue, cancel_batch, cancel_end_action, list_logs, clear_logs, open_logs_folder, set_ui_language, check_update, install_update, open_releases_page, window_ready, quit_app])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, mkvmerge_info, open_path, read_folder, plan_batch, plan_folder, start_batch, start_folder, scan_external, read_file, plan_extract, start_extract, plan_external, start_external, start_queue, cancel_batch, cancel_end_action, list_logs, clear_logs, open_logs_folder, set_ui_language, check_update, install_update, open_releases_page, window_ready, storage_info, set_portable, quit_app])
         .on_window_event(|window, event| {
             // Closing during a merge would leave mkvmerge running and a half-written file: ask first
             // A red bar left by failed files goes once the window is looked at

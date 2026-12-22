@@ -33,6 +33,8 @@ const MESSAGES: [RegExp, string, number[]?][] = [
   [/^done$/, "done"],
   [/^edited in place \(mkvpropedit\)$/, "edited in place (mkvpropedit)"],
   [/^no season number in the name$/, "no season number in the name"],
+  [/^cannot write in (.+)$/, "cannot write in {1}"],
+  [/^cannot move the settings: (.+)$/, "cannot move the settings: {1}"],
   [/^already up to date$/, "already up to date"],
   [/^a merge is running$/, "a merge is running"],
   [/^download incomplete$/, "download incomplete"],

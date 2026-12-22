@@ -269,6 +269,9 @@ export const api = {
   openReleasesPage: () => invoke<void>("open_releases_page"),
   /** Downloads the new version, replaces the exe and restarts */
   installUpdate: () => invoke<void>("install_update"),
+  storageInfo: () => invoke<{ portable: boolean; folder: string }>("storage_info"),
+  /** Moves settings and logs next to the exe, or back to the user's profile, then restarts */
+  setPortable: (on: boolean) => invoke<void>("set_portable", { on }),
   quitApp: () => invoke<void>("quit_app"),
   windowReady: () => invoke<void>("window_ready"),
   clearLogs: () => invoke<void>("clear_logs"),
