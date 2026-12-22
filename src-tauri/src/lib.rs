@@ -10,6 +10,7 @@ mod probe;
 mod rename;
 mod runner;
 mod settings;
+mod window_state;
 
 use model::{BatchOptions, MediaFile, TrackChoice};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,8 @@ struct AppState {
     end_cancelled: AtomicBool,
     /// Language the window shows, for notifications
     ui_french: AtomicBool,
+    /// Told each time the window is moved or resized
+    window_moved: std::sync::mpsc::Sender<()>,
 }
 
 impl AppState {
@@ -100,9 +103,11 @@ fn get_settings(state: AppStateRef) -> Settings {
 #[tauri::command]
 fn save_settings(state: AppStateRef, mut settings: Settings) -> Result<(), String> {
     // Written by Rust only; the window's copy may be older
-    settings.last_update_check = settings.last_update_check.max(state.settings.lock().unwrap().last_update_check);
+    let mut current = state.settings.lock().unwrap();
+    settings.last_update_check = settings.last_update_check.max(current.last_update_check);
+    settings.window = current.window.clone();
     settings.save(&state.settings_path)?;
-    *state.settings.lock().unwrap() = settings;
+    *current = settings;
     Ok(())
 }
 
@@ -667,9 +672,19 @@ fn show_main(w: &tauri::WebviewWindow) {
     if w.is_visible().unwrap_or(true) {
         return;
     }
-    let _ = w.maximize();
+    let maximized = w.state::<Arc<AppState>>().settings.lock().unwrap().window.maximized;
+    if maximized {
+        let _ = w.maximize();
+    }
     let _ = w.show();
     let _ = w.set_focus();
+}
+
+/// Before quitting: the last move may be too recent to have been saved
+fn remember_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        window_state::remember(&w);
+    }
 }
 
 /// Downloads the new version, puts it in place of this exe and starts it.
@@ -681,6 +696,7 @@ async fn install_update(app: AppHandle, state: AppStateRef<'_>) -> Result<(), St
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = exe.clone();
     tauri::async_runtime::spawn_blocking(move || update::install(&path, env!("CARGO_PKG_VERSION"))).await.map_err(|e| e.to_string())??;
+    remember_window(&app);
     std::process::Command::new(&exe).spawn().map_err(|e| format!("updated; start it again by hand ({e})"))?;
     app.exit(0);
     Ok(())
@@ -707,6 +723,7 @@ fn set_portable(app: AppHandle, state: AppStateRef, on: bool) -> Result<(), Stri
         return Ok(());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    remember_window(&app);
     state.settings.lock().unwrap().save(&state.settings_path)?;
     portable::switch(on, exe.parent().unwrap_or(Path::new(".")), &state.profile)?;
     // The data has moved: quit even if the new start fails
@@ -718,6 +735,7 @@ fn set_portable(app: AppHandle, state: AppStateRef, on: bool) -> Result<(), Stri
 /// After the user confirmed closing during a merge: stops it, lets the runner remove its unfinished file, then quits.
 #[tauri::command]
 fn quit_app(app: AppHandle, state: AppStateRef) {
+    remember_window(&app);
     let control = state.running.lock().unwrap().clone();
     if let Some(c) = control {
         c.cancel();
@@ -792,15 +810,19 @@ pub fn run() {
             let settings_path = storage.data.join("settings.json");
             let settings = Settings::load(&settings_path);
             let logs_dir = storage.data.join("logs");
-            app.manage(Arc::new(AppState { settings_path, storage: storage.clone(), profile, logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false) }));
+            let window_state = settings.window.clone();
+            let (window_moved, moved) = std::sync::mpsc::channel();
+            app.manage(Arc::new(AppState { settings_path, storage: storage.clone(), profile, logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false), window_moved }));
 
             // Created here and not by tauri.conf.json ("create": false), to choose where WebView2 keeps its files
             let config = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
-            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.title(format!("{} {}", config.title, env!("CARGO_PKG_VERSION")));
             if let Some(dir) = storage.webview {
                 window = window.data_directory(dir);
             }
             let w = window.build()?;
+            window_state::restore(&w, &window_state);
+            window_state::watch(w.clone(), moved);
             // Shown by the page once drawn; shown anyway after a while if the page never says so
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(4));
@@ -810,7 +832,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![get_settings, save_settings, mkvmerge_info, open_path, read_folder, plan_batch, plan_folder, start_batch, start_folder, scan_external, read_file, plan_extract, start_extract, plan_external, start_external, start_queue, cancel_batch, cancel_end_action, list_logs, clear_logs, open_logs_folder, set_ui_language, check_update, install_update, open_releases_page, window_ready, storage_info, set_portable, quit_app])
         .on_window_event(|window, event| {
-            // Closing during a merge would leave mkvmerge running and a half-written file: ask first
+            if let tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) = event {
+                let _ = window.state::<Arc<AppState>>().window_moved.send(());
+            }
             // A red bar left by failed files goes once the window is looked at
             if let tauri::WindowEvent::Focused(true) = event {
                 let state = window.state::<Arc<AppState>>();
@@ -820,7 +844,9 @@ pub fn run() {
                     }
                 }
             }
+            // Closing during a merge would leave mkvmerge running and a half-written file: ask first
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                remember_window(window.app_handle());
                 let state = window.state::<Arc<AppState>>();
                 if state.running.lock().unwrap().is_some() {
                     api.prevent_close();

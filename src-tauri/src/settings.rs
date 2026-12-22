@@ -1,5 +1,6 @@
 //! User settings, saved as JSON in the app's config folder.
 
+use crate::window_state::WindowState;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -24,6 +25,8 @@ pub struct Settings {
     pub last_update_check: u64,
     /// Folders are opened with their subfolders (a whole series)
     pub subfolders: bool,
+    /// Written by Rust only
+    pub window: WindowState,
 }
 
 impl Default for Settings {
@@ -42,6 +45,7 @@ impl Default for Settings {
             tour_done: false,
             last_update_check: 0,
             subfolders: false,
+            window: WindowState::default(),
         }
     }
 }

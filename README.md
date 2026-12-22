@@ -63,7 +63,7 @@ Download `MKV-Batch.exe` from the [releases](https://github.com/AlbanPatault/MKV
 
 MKV Batch is portable out of the box: a single exe, no installer, nothing to set up. Put it anywhere and run it.
 
-The *Portable mode* option is only about where your **preferences** (theme, language, last folder…) and logs are kept. By default they are in your Windows profile, `%APPDATA%\app.mkvbatch`, so that no extra folder appears next to the exe.
+The *Portable mode* option is only about where your **preferences** (theme, language, last folder, window size and position…) and logs are kept. By default they are in your Windows profile, `%APPDATA%\app.mkvbatch`, so that no extra folder appears next to the exe.
 
 *Settings › Files › Portable mode* moves preferences, logs and WebView2 files to a `MKV Batch data` folder next to the exe, so they travel with the app on a USB drive. Turning it off moves them back and removes the folder.
 
