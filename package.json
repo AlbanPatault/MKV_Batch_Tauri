@@ -1,6 +1,6 @@
 {
   "name": "mkv-batch",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Batch track selection and merging for MKV files",
   "type": "module",
   "scripts": {
