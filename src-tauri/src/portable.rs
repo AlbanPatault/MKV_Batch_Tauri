@@ -2,12 +2,16 @@
 //! next to the exe, so that the program can be carried on a USB drive with its settings.
 //! Portable mode is on when that folder exists: Settings creates it, and so can the user before the first start.
 
+use crate::store;
 use std::io;
 use std::path::{Path, PathBuf};
 
 const FOLDER: &str = "MKV Batch data";
 /// Left in the folder when portable mode is turned off: WebView2 still uses it then, the next start removes it
 const LEAVING: &str = "remove-at-next-start";
+
+/// The queue, beside the settings
+pub const QUEUE: &str = "queue.json";
 
 /// Name of the profile folders up to version 1.1.1
 const OLD_ID: &str = "com.albanpatault.mkvbatch";
@@ -48,7 +52,7 @@ pub fn remove_old_cache(profile: &Path, local: &Path) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Storage {
-    /// Settings and logs
+    /// Settings, queue and logs
     pub data: PathBuf,
     /// WebView2's own files; None = its default place, in the user's profile
     pub webview: Option<PathBuf>,
@@ -64,13 +68,16 @@ pub fn locate(exe_dir: &Path, profile: &Path) -> Storage {
     // Folder made by hand: start with the settings already used on this PC
     if !data.join("settings.json").exists() {
         let _ = copy_data(profile, &data);
+        if !data.join(QUEUE).exists() {
+            let _ = copy_queue(profile, &data);
+        }
     }
     // WebView2 does not support a profile on a network drive
     let webview = (!on_network(&data)).then(|| data.join("webview"));
     Storage { data, webview, portable: true }
 }
 
-/// Moves settings and logs to the other place; takes effect at the next start.
+/// Moves settings, queue and logs to the other place; takes effect at the next start.
 pub fn switch(on: bool, exe_dir: &Path, profile: &Path) -> Result<(), String> {
     let folder = exe_dir.join(FOLDER);
     let (from, to) = if on { (profile, folder.as_path()) } else { (folder.as_path(), profile) };
@@ -81,7 +88,7 @@ pub fn switch(on: bool, exe_dir: &Path, profile: &Path) -> Result<(), String> {
     if on {
         let _ = std::fs::remove_file(folder.join(LEAVING));
     }
-    if let Err(e) = copy_data(from, to) {
+    if let Err(e) = copy_queue(from, to).and_then(|_| copy_data(from, to)) {
         // Portable mode must not start with half of the data
         if on {
             let _ = std::fs::write(folder.join(LEAVING), "");
@@ -92,9 +99,24 @@ pub fn switch(on: bool, exe_dir: &Path, profile: &Path) -> Result<(), String> {
         std::fs::write(folder.join(LEAVING), "").map_err(failed)?;
     }
     // Everything was copied
-    let _ = std::fs::remove_file(from.join("settings.json"));
+    for name in own_files(from) {
+        let _ = std::fs::remove_file(from.join(name));
+    }
     let _ = std::fs::remove_dir_all(from.join("logs"));
     Ok(())
+}
+
+/// Settings, queue, their unreadable versions set aside and what an interrupted write left
+fn own_files(dir: &Path) -> Vec<String> {
+    let ours = |n: &String| {
+        ["settings.", "queue."].iter().any(|s| n.starts_with(s))
+            && (n == "settings.json" || n == QUEUE || is_set_aside(n) || (n.contains(".json.") && n.ends_with(".tmp")))
+    };
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(ours).collect()
+}
+
+fn is_set_aside(name: &str) -> bool {
+    name.contains(".unreadable") && name.ends_with(".json")
 }
 
 /// Removes the folder of a portable mode that was turned off. False = still in use, try again later.
@@ -124,6 +146,20 @@ fn writable(dir: &Path) -> bool {
     ok
 }
 
+/// The queue, and the files set aside because they could not be read
+fn copy_queue(from: &Path, to: &Path) -> io::Result<()> {
+    for name in own_files(from).iter().filter(|n| is_set_aside(n)) {
+        store::write(&store::free_name(to, name), &std::fs::read(from.join(name))?)?;
+    }
+    if from.join(QUEUE).is_file() {
+        store::write(&to.join(QUEUE), &std::fs::read(from.join(QUEUE))?)?;
+    } else if to.join(QUEUE).exists() {
+        // An older queue left there must not come back
+        std::fs::remove_file(to.join(QUEUE))?;
+    }
+    Ok(())
+}
+
 fn copy_data(from: &Path, to: &Path) -> io::Result<()> {
     if from.join("logs").is_dir() {
         std::fs::create_dir_all(to.join("logs"))?;
@@ -134,8 +170,9 @@ fn copy_data(from: &Path, to: &Path) -> io::Result<()> {
             }
         }
     }
+    // Last: its presence says that the data is there
     if from.join("settings.json").is_file() {
-        std::fs::copy(from.join("settings.json"), to.join("settings.json"))?;
+        store::write(&to.join("settings.json"), &std::fs::read(from.join("settings.json"))?)?;
     }
     Ok(())
 }
@@ -247,11 +284,22 @@ mod tests {
         assert!(!profile.join("settings.json").exists() && !profile.join("logs").exists());
 
         std::fs::write(folder.join("settings.json"), "changed").unwrap();
+        std::fs::write(folder.join(QUEUE), "waiting").unwrap();
+        std::fs::write(folder.join("settings.unreadable.json"), "broken").unwrap();
+        std::fs::write(folder.join("queue.json.12.tmp"), "").unwrap();
         std::fs::create_dir_all(folder.join("webview/x")).unwrap();
         switch(false, &exe, &profile).unwrap();
         assert!(!locate(&exe, &profile).portable);
         assert_eq!((read(profile.join("settings.json")), read(profile.join("logs/1.json"))), ("changed".into(), "log".into()));
+        assert_eq!((read(profile.join(QUEUE)), read(profile.join("settings.unreadable.json"))), ("waiting".into(), "broken".into()));
         assert!(clean_up(&exe) && !folder.exists());
+
+        // Portable again, the queue emptied meanwhile: the one of before does not come back
+        std::fs::remove_file(profile.join(QUEUE)).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(QUEUE), "old").unwrap();
+        switch(true, &exe, &profile).unwrap();
+        assert!(!folder.join(QUEUE).exists() && folder.join("settings.unreadable.json").exists());
         let _ = std::fs::remove_dir_all(exe.parent().unwrap());
     }
 
@@ -263,6 +311,12 @@ mod tests {
         assert!(s.portable && clean_up(&exe) && s.data.exists());
         assert_eq!(read(s.data.join("settings.json")), "mine");
         assert!(profile.join("settings.json").exists());
+
+        // Settings gone from the folder: they come from the profile again, its own queue stays
+        std::fs::remove_file(s.data.join("settings.json")).unwrap();
+        std::fs::write(s.data.join(QUEUE), "waiting").unwrap();
+        locate(&exe, &profile);
+        assert_eq!((read(s.data.join("settings.json")), read(s.data.join(QUEUE))), ("mine".into(), "waiting".into()));
         let _ = std::fs::remove_dir_all(exe.parent().unwrap());
     }
 

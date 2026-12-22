@@ -10,6 +10,7 @@ mod probe;
 mod rename;
 mod runner;
 mod settings;
+mod store;
 mod window_state;
 
 use model::{BatchOptions, MediaFile, TrackChoice};
@@ -25,7 +26,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
 
 struct AppState {
-    settings_path: PathBuf,
+    settings_file: store::JsonFile,
+    /// Files that could not be read at startup, to tell the user
+    unreadable: Mutex<Vec<Unreadable>>,
     storage: portable::Storage,
     /// Where data goes when portable mode is off
     profile: PathBuf,
@@ -106,7 +109,7 @@ fn save_settings(state: AppStateRef, mut settings: Settings) -> Result<(), Strin
     let mut current = state.settings.lock().unwrap();
     settings.last_update_check = settings.last_update_check.max(current.last_update_check);
     settings.window = current.window.clone();
-    settings.save(&state.settings_path)?;
+    state.settings_file.save(&settings)?;
     *current = settings;
     Ok(())
 }
@@ -146,7 +149,7 @@ async fn open_path(state: AppStateRef<'_>, path: String) -> Result<Opened, Strin
         let reference = state.read(&exe, &reference.to_string_lossy())?;
         let mut s = state.settings.lock().unwrap();
         s.last_folder = folder.to_string_lossy().into_owned();
-        let _ = s.save(&state.settings_path);
+        let _ = state.settings_file.save(&*s);
         Ok(Opened { folder: folder.to_string_lossy().into_owned(), files, reference })
     })
     .await
@@ -640,10 +643,9 @@ async fn start_queue(app: AppHandle, state: AppStateRef<'_>, entries: Vec<QueueE
 #[tauri::command]
 async fn check_update(state: AppStateRef<'_>) -> Result<update::UpdateInfo, String> {
     let info = tauri::async_runtime::spawn_blocking(update::check).await.map_err(|e| e.to_string())??;
-    let path = state.settings_path.clone();
     let mut s = state.settings.lock().unwrap();
     s.last_update_check = log::now_ms() / 1000;
-    let _ = s.save(&path);
+    let _ = state.settings_file.save(&*s);
     Ok(info)
 }
 
@@ -708,6 +710,25 @@ struct StorageInfo {
     folder: String,
 }
 
+/// A file of the app that could not be read; `kept` is where it is now, empty when it could not be renamed
+#[derive(Serialize, Clone)]
+struct Unreadable {
+    /// settings or queue
+    what: &'static str,
+    kept: String,
+}
+
+impl Unreadable {
+    fn new(what: &'static str, kept: Option<PathBuf>) -> Self {
+        Unreadable { what, kept: kept.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() }
+    }
+}
+
+#[tauri::command]
+fn unreadable_files(state: AppStateRef) -> Vec<Unreadable> {
+    state.unreadable.lock().unwrap().clone()
+}
+
 #[tauri::command]
 fn storage_info(state: AppStateRef) -> StorageInfo {
     StorageInfo { portable: state.storage.portable, folder: state.storage.data.to_string_lossy().into_owned() }
@@ -724,8 +745,13 @@ fn set_portable(app: AppHandle, state: AppStateRef, on: bool) -> Result<(), Stri
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     remember_window(&app);
-    state.settings.lock().unwrap().save(&state.settings_path)?;
-    portable::switch(on, exe.parent().unwrap_or(Path::new(".")), &state.profile)?;
+    state.settings_file.save(&*state.settings.lock().unwrap())?;
+    // Nothing must be written in the old place once the data has moved
+    state.settings_file.close();
+    if let Err(e) = portable::switch(on, exe.parent().unwrap_or(Path::new(".")), &state.profile) {
+        state.settings_file.reopen();
+        return Err(e);
+    }
     // The data has moved: quit even if the new start fails
     let _ = std::process::Command::new(&exe).spawn();
     app.exit(0);
@@ -807,12 +833,20 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }
             });
-            let settings_path = storage.data.join("settings.json");
-            let settings = Settings::load(&settings_path);
+            let settings_file = store::JsonFile::new(storage.data.join("settings.json"));
+            let mut unreadable = Vec::new();
+            let settings = match settings_file.load::<Settings>() {
+                store::Loaded::Read(s) => s,
+                store::Loaded::Missing => Settings::default(),
+                store::Loaded::Unreadable(kept) => {
+                    unreadable.push(Unreadable::new("settings", kept));
+                    Settings::default()
+                }
+            };
             let logs_dir = storage.data.join("logs");
             let window_state = settings.window.clone();
             let (window_moved, moved) = std::sync::mpsc::channel();
-            app.manage(Arc::new(AppState { settings_path, storage: storage.clone(), profile, logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false), window_moved }));
+            app.manage(Arc::new(AppState { settings_file, unreadable: Mutex::new(unreadable), storage: storage.clone(), profile, logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false), window_moved }));
 
             // Created here and not by tauri.conf.json ("create": false), to choose where WebView2 keeps its files
             let config = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
@@ -830,7 +864,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, mkvmerge_info, open_path, read_folder, plan_batch, plan_folder, start_batch, start_folder, scan_external, read_file, plan_extract, start_extract, plan_external, start_external, start_queue, cancel_batch, cancel_end_action, list_logs, clear_logs, open_logs_folder, set_ui_language, check_update, install_update, open_releases_page, window_ready, storage_info, set_portable, quit_app])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, mkvmerge_info, open_path, read_folder, plan_batch, plan_folder, start_batch, start_folder, scan_external, read_file, plan_extract, start_extract, plan_external, start_external, start_queue, cancel_batch, cancel_end_action, list_logs, clear_logs, open_logs_folder, set_ui_language, check_update, install_update, open_releases_page, window_ready, storage_info, unreadable_files, set_portable, quit_app])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) = event {
                 let _ = window.state::<Arc<AppState>>().window_moved.send(());

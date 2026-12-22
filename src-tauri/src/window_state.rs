@@ -96,7 +96,7 @@ pub fn remember(w: &WebviewWindow) {
     let new = WindowState { maximized, bounds };
     if settings.window != new {
         settings.window = new;
-        let _ = settings.save(&state.settings_path);
+        let _ = state.settings_file.save(&*settings);
     }
 }
 

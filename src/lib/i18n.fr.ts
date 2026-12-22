@@ -297,6 +297,10 @@ export const FR: Record<string, string> = {
   "GitHub answered {1}": "GitHub a répondu {1}",
   "unreadable answer from GitHub: {1}": "réponse de GitHub illisible : {1}",
 
+  "The settings could not be read: the default ones are used.": "Les réglages n'ont pas pu être lus : ceux par défaut sont utilisés.",
+  "The queue of last time could not be read in full.": "La file de la dernière fois n'a pas pu être lue en entier.",
+  "The damaged file is kept: {file}": "Le fichier abîmé est conservé : {file}",
+
   // Messages from the Rust side
   "not enough space in {1}": "pas assez d'espace dans {1}",
   "no file can be merged": "aucun fichier ne peut être traité",

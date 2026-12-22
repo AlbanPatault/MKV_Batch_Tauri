@@ -270,7 +270,9 @@ export const api = {
   /** Downloads the new version, replaces the exe and restarts */
   installUpdate: () => invoke<void>("install_update"),
   storageInfo: () => invoke<{ portable: boolean; folder: string }>("storage_info"),
-  /** Moves settings and logs next to the exe, or back to the user's profile, then restarts */
+  /** Settings or queue files that could not be read at startup, and the name they are kept under */
+  unreadableFiles: () => invoke<{ what: "settings" | "queue"; kept: string }[]>("unreadable_files"),
+  /** Moves settings, queue and logs next to the exe, or back to the user's profile, then restarts */
   setPortable: (on: boolean) => invoke<void>("set_portable", { on }),
   quitApp: () => invoke<void>("quit_app"),
   windowReady: () => invoke<void>("window_ready"),

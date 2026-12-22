@@ -85,6 +85,9 @@
     }
   }
 
+  // Files of the app that could not be read at startup: said once, they are kept under another name
+  let unreadable = $state<{ what: "settings" | "queue"; kept: string }[]>([]);
+
   // Closing the window during a merge: Rust holds the window and asks here
   let confirmClose = $state(false);
   listen("close-requested", () => (confirmClose = true));
@@ -95,6 +98,7 @@
     await tick();
     requestAnimationFrame(() => api.windowReady());
     checkMkvmerge();
+    unreadable = await api.unreadableFiles();
     // At most once a day
     if (settings.checkUpdates && Date.now() / 1000 - settings.lastUpdateCheck > 86400) checkUpdate(false);
   });
@@ -167,6 +171,13 @@
         <button class="btn ghost" onclick={() => (updateDismissed = true)} disabled={installing}>{t("Later")}</button>
       </div>
     {/if}
+    {#each unreadable as u (u.what)}
+      <div class="warnbar" role="alert">
+        <span style="overflow-wrap: anywhere">{u.what === "settings" ? t("The settings could not be read: the default ones are used.") : t("The queue of last time could not be read in full.")}
+          {u.kept ? t("The damaged file is kept: {file}", { file: u.kept }) : ""}</span>
+        <button class="btn" onclick={() => (unreadable = unreadable.filter((x) => x !== u))}>{t("Dismiss")}</button>
+      </div>
+    {/each}
     {#if mkvmergeError && ui.page !== "settings"}
       <div class="warnbar" role="alert">
         {tm(mkvmergeError)}

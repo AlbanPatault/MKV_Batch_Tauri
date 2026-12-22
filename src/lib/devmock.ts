@@ -219,6 +219,8 @@ mockIPC(
       case "open_releases_page": return null;
       case "quit_app": return null;
       case "storage_info": return { portable: false, folder: "C:\\Users\\me\\AppData\\Roaming\\app.mkvbatch" };
+      // ?unreadable in the address fakes a damaged file, to see the notice
+      case "unreadable_files": return location.search.includes("unreadable") ? [{ what: "settings", kept: "C:\\Users\\me\\AppData\\Roaming\\app.mkvbatch\\settings.unreadable.json" }] : [];
       case "set_portable": setTimeout(() => location.reload(), 500); return null;
       case "install_update": setTimeout(() => location.reload(), 1500); return null;
       case "window_ready": return null;
