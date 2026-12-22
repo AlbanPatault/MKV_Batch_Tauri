@@ -1,3 +1,4 @@
+mod awake;
 mod endaction;
 mod external;
 mod extract;
@@ -501,8 +502,10 @@ async fn prepare_and_run(app: AppHandle, state: Arc<AppState>, request: Request,
     let settings = runner::Settings { mkvmerge: exe.clone(), replace_originals: options.replace_originals, use_recycle_bin: options.use_recycle_bin };
     let count = jobs.len();
     std::thread::spawn(move || {
+        let awake = awake::hold();
         let sink = EventSink::new(&app, &exe, run_log);
         let finished = runner::run(&jobs, &settings, &control, &sink);
+        drop(awake);
         sink.close(&state, &finished);
         end_run(&app, &state, &finished, None);
     });
@@ -573,6 +576,7 @@ async fn start_queue(app: AppHandle, state: AppStateRef<'_>, entries: Vec<QueueE
     let count = entries.len();
 
     std::thread::spawn(move || {
+        let awake = awake::hold();
         let start = std::time::Instant::now();
         let (mut succeeded, mut failed) = (0, 0);
         let (mut bytes_in, mut bytes_out) = (0u64, 0u64);
@@ -623,7 +627,8 @@ async fn start_queue(app: AppHandle, state: AppStateRef<'_>, entries: Vec<QueueE
         let finished = runner::Finished { succeeded, failed, cancelled: control.cancelled(), elapsed_secs: start.elapsed().as_secs(), bytes_in, bytes_out };
         end_run(&app, &state, &finished, Some("queue"));
 
-        // Sleep or shut down, after a delay the user can use to cancel
+        // Sleep or shut down, after a delay the user can use to cancel. Still held during it when there is something to
+        // do: a computer asleep by itself before the end would shut down when the user wakes it.
         if end_action != endaction::EndAction::Nothing && !finished.cancelled {
             let _ = app.emit("end-action", (end_action, endaction::DELAY_SECS));
             for _ in 0..endaction::DELAY_SECS * 4 {
@@ -632,6 +637,7 @@ async fn start_queue(app: AppHandle, state: AppStateRef<'_>, entries: Vec<QueueE
                     return;
                 }
             }
+            drop(awake);
             if let Err(e) = endaction::perform(end_action) {
                 let _ = app.emit("end-action-error", e);
             }
