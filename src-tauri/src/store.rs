@@ -79,9 +79,20 @@ impl JsonFile {
         JsonFile { path, guard: Mutex::default() }
     }
 
+    fn aside_name(&self) -> PathBuf {
+        free_name(self.path.parent().unwrap_or(Path::new(".")), &self.path.file_name().unwrap_or_default().to_string_lossy())
+    }
+
     fn set_aside(&self) -> io::Result<PathBuf> {
-        let to = free_name(self.path.parent().unwrap_or(Path::new(".")), &self.path.file_name().unwrap_or_default().to_string_lossy());
+        let to = self.aside_name();
         retry(|| std::fs::rename(&self.path, &to))?;
+        Ok(to)
+    }
+
+    /// Keeps a copy under the name an unreadable file gets.
+    pub fn copy_aside(&self) -> io::Result<PathBuf> {
+        let to = self.aside_name();
+        write(&to, &std::fs::read(&self.path)?)?;
         Ok(to)
     }
 

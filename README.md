@@ -25,7 +25,7 @@ MKV Batch is a desktop front end for [mkvmerge and mkvextract](https://mkvtoolni
 - **Extract**: take tracks, chapters (XML) and attachments (fonts, covers) out of one file or a whole folder with mkvextract.
 - **Rename** the output files with a pattern: `Show - S01EXX` turns `show.s01e05.1080p.mkv` into `Show - S01E05.mkv`, and `Show - SXXEXX` takes the season from each name too.
 - **Whole series**: with *Open folders with their subfolders* in Settings, the MKVs of `Season 1`, `Season 2`… are opened together; each season folder gets its own output.
-- **Queue** several jobs and run them in a row. **Logs** keep the last 200 runs, with the exact command for every file.
+- **Queue** several jobs and run them in a row. The queue is kept when the app is closed; nothing starts by itself at the next start. **Logs** keep the last 200 runs, with the exact command for every file.
 - **Command preview** shows the mkvmerge command that will run.
 
 ### Safe by default
@@ -41,6 +41,7 @@ MKV Batch is a desktop front end for [mkvmerge and mkvextract](https://mkvtoolni
 
 - Dark and light themes, English and French.
 - Taskbar progress and a Windows notification when a long batch ends.
+- The computer does not go to sleep by itself during a run. The screen can still turn off.
 - Optional daily check for a new release on GitHub. **Install and restart** downloads it (size and SHA-256 checked) and replaces the exe; nothing is downloaded without you.
 - A short guided tour of the Batch page at first launch.
 
@@ -63,11 +64,13 @@ Download `MKV-Batch.exe` from the [releases](https://github.com/AlbanPatault/MKV
 
 MKV Batch is portable out of the box: a single exe, no installer, nothing to set up. Put it anywhere and run it.
 
-The *Portable mode* option is only about where your **preferences** (theme, language, last folder, window size and position…) and logs are kept. By default they are in your Windows profile, `%APPDATA%\app.mkvbatch`, so that no extra folder appears next to the exe.
+The *Portable mode* option is only about where your **preferences** (theme, language, last folder, window size and position…), queue and logs are kept. By default they are in your Windows profile, `%APPDATA%\app.mkvbatch`, so that no extra folder appears next to the exe.
 
-*Settings › Files › Portable mode* moves preferences, logs and WebView2 files to a `MKV Batch data` folder next to the exe, so they travel with the app on a USB drive. Turning it off moves them back and removes the folder.
+*Settings › Files › Portable mode* moves preferences, queue, logs and WebView2 files to a `MKV Batch data` folder next to the exe, so they travel with the app on a USB drive. Turning it off moves them back and removes the folder.
 
 To leave nothing in the user profile from the very first start, create an empty `MKV Batch data` folder next to the exe before running it. If you already used the app without it, `%LOCALAPPDATA%\app.mkvbatch` (WebView2 cache) remains and can be deleted.
+
+If `settings.json` or `queue.json` is ever damaged, the app starts without it, tells you, and keeps the damaged file beside it as `settings.unreadable.json` or `queue.unreadable.json`.
 
 If the folder cannot be written, the profile is used. On a network drive, WebView2 files stay in the profile, because WebView2 does not support network drives.
 

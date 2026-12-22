@@ -8,6 +8,7 @@ mod model;
 mod plan;
 mod portable;
 mod probe;
+mod queue;
 mod rename;
 mod runner;
 mod settings;
@@ -28,6 +29,7 @@ use tauri_plugin_notification::NotificationExt;
 
 struct AppState {
     settings_file: store::JsonFile,
+    queue_file: queue::QueueFile,
     /// Files that could not be read at startup, to tell the user
     unreadable: Mutex<Vec<Unreadable>>,
     storage: portable::Storage,
@@ -240,6 +242,17 @@ enum Request {
 }
 
 impl Request {
+    /// How many of its files (or its folder) are not there any more
+    fn missing(&self) -> usize {
+        let count = |paths: &mut dyn Iterator<Item = &String>| paths.filter(|p| !Path::new(p).exists()).count();
+        match self {
+            Request::Same { files, .. } | Request::ExtractSame { files, .. } => count(&mut files.iter()),
+            Request::Each { items } => count(&mut items.iter().map(|i| &i.path)),
+            Request::ExtractEach { items } => count(&mut items.iter().map(|i| &i.path)),
+            Request::External { folder, .. } => count(&mut std::iter::once(folder)),
+        }
+    }
+
     fn is_extract(&self) -> bool {
         matches!(self, Request::ExtractSame { .. } | Request::ExtractEach { .. })
     }
@@ -599,11 +612,13 @@ async fn start_queue(app: AppHandle, state: AppStateRef<'_>, entries: Vec<QueueE
                     continue;
                 }
             };
-            let problem = view
-                .plan
-                .errors
-                .first()
-                .cloned()
+            let gone = match &entry.request {
+                Request::External { folder, .. } if !Path::new(folder).is_dir() => Some(format!("folder not found: {folder}")),
+                _ if view.plan.rows.is_empty() => view.unreadable.first().map(|u| format!("no file could be read: {u}")),
+                _ => None,
+            };
+            let problem = gone
+                .or_else(|| view.plan.errors.first().cloned())
                 .or_else(|| view.plan.disk.iter().find(|d| !d.ok).map(|d| format!("not enough space in {}", d.folder)))
                 .or_else(|| view.plan.jobs.is_empty().then(|| "no file can be merged".to_string()));
             if let Some(p) = problem {
@@ -612,7 +627,7 @@ async fn start_queue(app: AppHandle, state: AppStateRef<'_>, entries: Vec<QueueE
                 emit(index, "failed", p, None, 0);
                 continue;
             }
-            let skipped = view.plan.rows.iter().filter(|r| r.problem.is_some()).count();
+            let skipped = view.plan.rows.iter().filter(|r| r.problem.is_some()).count() + view.unreadable.len();
             let settings = runner::Settings { mkvmerge: mkvmerge.clone(), replace_originals: entry.options.replace_originals, use_recycle_bin: entry.options.use_recycle_bin };
             let sink = EventSink::new(&app, &mkvmerge, run_log);
             let f = runner::run(&view.plan.jobs, &settings, &control, &sink);
@@ -644,6 +659,43 @@ async fn start_queue(app: AppHandle, state: AppStateRef<'_>, entries: Vec<QueueE
         }
     });
     Ok(count)
+}
+
+#[derive(Serialize)]
+struct SavedQueue {
+    items: Vec<queue::Item>,
+    /// False when another copy of the app has the queue: this one's is not saved
+    kept: bool,
+}
+
+/// The entries left when the app was closed. They are only shown: the user starts them.
+#[tauri::command]
+async fn load_queue(state: AppStateRef<'_>) -> Result<SavedQueue, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if !state.queue_file.acquire() {
+            return SavedQueue { items: Vec::new(), kept: false };
+        }
+        let restored = state.queue_file.load(|i| Request::deserialize(&i.request).is_ok() && BatchOptions::deserialize(&i.options).is_ok());
+        if let Some(kept) = restored.unreadable {
+            state.unreadable.lock().unwrap().push(Unreadable::new("queue", kept));
+        }
+        SavedQueue { items: restored.items, kept: true }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_queue(state: AppStateRef<'_>, items: Vec<queue::Item>) -> Result<(), String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || state.queue_file.save(&items)).await.map_err(|e| e.to_string())?
+}
+
+/// For each entry, how many of its files are not found
+#[tauri::command]
+async fn missing_files(requests: Vec<Request>) -> Result<Vec<usize>, String> {
+    tauri::async_runtime::spawn_blocking(move || requests.iter().map(Request::missing).collect()).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -705,7 +757,12 @@ async fn install_update(app: AppHandle, state: AppStateRef<'_>) -> Result<(), St
     let path = exe.clone();
     tauri::async_runtime::spawn_blocking(move || update::install(&path, env!("CARGO_PKG_VERSION"))).await.map_err(|e| e.to_string())??;
     remember_window(&app);
-    std::process::Command::new(&exe).spawn().map_err(|e| format!("updated; start it again by hand ({e})"))?;
+    // The new start takes the queue
+    state.queue_file.close();
+    if let Err(e) = std::process::Command::new(&exe).spawn() {
+        state.queue_file.reopen();
+        return Err(format!("updated; start it again by hand ({e})"));
+    }
     app.exit(0);
     Ok(())
 }
@@ -740,7 +797,7 @@ fn storage_info(state: AppStateRef) -> StorageInfo {
     StorageInfo { portable: state.storage.portable, folder: state.storage.data.to_string_lossy().into_owned() }
 }
 
-/// Moves settings and logs next to the exe (portable mode) or back to the user's profile, then restarts.
+/// Moves settings, queue and logs next to the exe (portable mode) or back to the user's profile, then restarts.
 #[tauri::command]
 fn set_portable(app: AppHandle, state: AppStateRef, on: bool) -> Result<(), String> {
     if state.running.lock().unwrap().is_some() {
@@ -754,8 +811,10 @@ fn set_portable(app: AppHandle, state: AppStateRef, on: bool) -> Result<(), Stri
     state.settings_file.save(&*state.settings.lock().unwrap())?;
     // Nothing must be written in the old place once the data has moved
     state.settings_file.close();
+    state.queue_file.close();
     if let Err(e) = portable::switch(on, exe.parent().unwrap_or(Path::new(".")), &state.profile) {
         state.settings_file.reopen();
+        state.queue_file.reopen();
         return Err(e);
     }
     // The data has moved: quit even if the new start fails
@@ -770,9 +829,11 @@ fn quit_app(app: AppHandle, state: AppStateRef) {
     remember_window(&app);
     let control = state.running.lock().unwrap().clone();
     if let Some(c) = control {
+        state.queue_file.freeze();
         c.cancel();
         for _ in 0..50 {
             if state.running.lock().unwrap().is_none() {
+                state.queue_file.stopped_to_quit();
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -839,6 +900,7 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }
             });
+            let queue_file = queue::QueueFile::new(storage.data.join(portable::QUEUE));
             let settings_file = store::JsonFile::new(storage.data.join("settings.json"));
             let mut unreadable = Vec::new();
             let settings = match settings_file.load::<Settings>() {
@@ -852,7 +914,7 @@ pub fn run() {
             let logs_dir = storage.data.join("logs");
             let window_state = settings.window.clone();
             let (window_moved, moved) = std::sync::mpsc::channel();
-            app.manage(Arc::new(AppState { settings_file, unreadable: Mutex::new(unreadable), storage: storage.clone(), profile, logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false), window_moved }));
+            app.manage(Arc::new(AppState { settings_file, queue_file, unreadable: Mutex::new(unreadable), storage: storage.clone(), profile, logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false), window_moved }));
 
             // Created here and not by tauri.conf.json ("create": false), to choose where WebView2 keeps its files
             let config = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
@@ -870,7 +932,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_settings, save_settings, mkvmerge_info, open_path, read_folder, plan_batch, plan_folder, start_batch, start_folder, scan_external, read_file, plan_extract, start_extract, plan_external, start_external, start_queue, cancel_batch, cancel_end_action, list_logs, clear_logs, open_logs_folder, set_ui_language, check_update, install_update, open_releases_page, window_ready, storage_info, unreadable_files, set_portable, quit_app])
+        .invoke_handler(tauri::generate_handler![get_settings, save_settings, mkvmerge_info, open_path, read_folder, plan_batch, plan_folder, start_batch, start_folder, scan_external, read_file, plan_extract, start_extract, plan_external, start_external, start_queue, load_queue, save_queue, missing_files, cancel_batch, cancel_end_action, list_logs, clear_logs, open_logs_folder, set_ui_language, check_update, install_update, open_releases_page, window_ready, storage_info, unreadable_files, set_portable, quit_app])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) = event {
                 let _ = window.state::<Arc<AppState>>().window_moved.send(());

@@ -2,7 +2,7 @@
 // layout can be checked in a normal browser. Never loaded in the Tauri app or in a build.
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { BatchOptions, ExternalChoice, FileChoices, MediaFile, MergeRequest, Pairing, Settings, TrackChoice } from "./api";
+import type { SavedEntry, BatchOptions, ExternalChoice, FileChoices, MediaFile, MergeRequest, Pairing, Settings, TrackChoice } from "./api";
 
 const folder = "D:\\Series\\Northwind S02";
 const files = Array.from({ length: 8 }, (_, i) => `${folder}\\Northwind.S02E0${i + 1}.2160p.UHD.BluRay.x265.mkv`);
@@ -148,6 +148,13 @@ let logs = [
     files: [fileLog(0, true, "done"), fileLog(1, true, "done")], finished: { succeeded: 2, failed: 0, cancelled: false, elapsedSecs: 401 } },
 ];
 
+// The saved queue lives in the browser tab, so that reloading the page is like restarting the app
+function savedQueue(): SavedEntry[] {
+  const items = JSON.parse(sessionStorage.getItem("queue") ?? "[]") as SavedEntry[];
+  return items.filter((i) => i.state !== "done").map((i) =>
+    i.state === "running" ? { ...i, state: "cancelled", message: "the app closed unexpectedly during this entry: its last file may be incomplete" } : i);
+}
+
 // Queue: three files per entry; the second entry fails as if the disk were full
 function simulateQueue(count: number, endAction: string) {
   let entry = 0, file = 0, pct = 0, t = 0, merged = 0;
@@ -211,6 +218,11 @@ mockIPC(
       case "plan_external": return planExternal(a.choices as ExternalChoice[], a.options as BatchOptions);
       case "start_external": return simulate(planExternal(a.choices as ExternalChoice[], a.options as BatchOptions).jobs);
       case "start_queue": return simulateQueue((a.entries as unknown[]).length, a.endAction as string);
+      // ?second in the address fakes another copy of the app that has the queue
+      case "load_queue": return location.search.includes("second") ? { items: [], kept: false } : { items: savedQueue(), kept: true };
+      case "save_queue": sessionStorage.setItem("queue", JSON.stringify(a.items)); return null;
+      // ?missing in the address fakes files that are gone
+      case "missing_files": return (a.requests as MergeRequest[]).map((_, i) => (location.search.includes("missing") && i === 0 ? 2 : 0));
       case "cancel_end_action": return null;
       case "list_logs": return logs;
       case "set_ui_language": return null;

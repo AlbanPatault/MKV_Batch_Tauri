@@ -27,6 +27,10 @@ export function plural(n: number, one: string, many: string): string {
 const MESSAGES: [RegExp, string, number[]?][] = [
   [/^not enough space in (.+)$/, "not enough space in {1}"],
   [/^no file can be merged$/, "no file can be merged"],
+  [/^no file could be read: (.+)$/, "no file could be read: {1}", [1]],
+  [/^folder not found: (.+)$/, "folder not found: {1}"],
+  [/^stopped when the app was closed$/, "stopped when the app was closed"],
+  [/^the app closed unexpectedly during this entry: its last file may be incomplete$/, "the app closed unexpectedly during this entry: its last file may be incomplete"],
   [/^a merge is already running$/, "a merge is already running"],
   [/^missing: (.+)$/, "missing: {1}"],
   [/^cancelled$/, "cancelled"],

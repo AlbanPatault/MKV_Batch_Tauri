@@ -3,8 +3,9 @@
   // Queue: merges prepared on the other pages, run one after another, then optionally sleep or shut down.
   import { formatDuration } from "./api";
   import { run, stopRun } from "./run.svelte";
-  import { queue, startQueue, cancelEnd, type QueueItem } from "./queue.svelte";
+  import { queue, startQueue, cancelEnd, checkMissing, type QueueItem } from "./queue.svelte";
   import { ui } from "./ui.svelte";
+  import { untrack } from "svelte";
 
   let error = $state("");
 
@@ -15,6 +16,11 @@
   let current = $derived(queue.items.find((i) => i.state === "running"));
   let position = $derived(current ? queue.runIds.indexOf(current.id) + 1 : 0);
   let inRun = $derived(queue.runIds.length);
+
+  // Entries may be days old: look for their files each time the page is opened, and after a run
+  $effect(() => {
+    if (ui.page === "queue" && queue.kept !== null && !run.running) untrack(checkMissing);
+  });
 
   async function start() {
     error = "";
@@ -40,7 +46,7 @@
 
   function stateText(i: QueueItem): string {
     switch (i.state) {
-      case "waiting": return t("waiting");
+      case "waiting": return queue.missing[i.id] ? t("waiting · {n} not found", { n: queue.missing[i.id] }) : t("waiting");
       case "running": return t("running…");
       case "cancelled": return t("stopped");
       case "failed": return i.message ? tm(i.message) : t("{n} merged, {f} failed", { n: i.succeeded, f: i.failed });
@@ -48,13 +54,16 @@
     }
   }
   const stateColor = (i: QueueItem) =>
-    i.state === "done" ? "var(--ok)" : i.state === "failed" ? "var(--err)" : i.state === "running" ? "var(--acc)" : "var(--tx3)";
+    i.state === "done" ? "var(--ok)" : i.state === "failed" ? "var(--err)" : i.state === "running" ? "var(--acc)" :
+    (i.state === "waiting" && queue.missing[i.id]) || (i.state === "cancelled" && i.message) ? "var(--warn)" : "var(--tx3)";
+  const stateTitle = (i: QueueItem) =>
+    i.state === "waiting" && queue.missing[i.id] ? t("Files or folder moved, deleted, or on a drive that is not connected. They will be skipped.") : tm(i.message);
   const ACTION_TEXT = { nothing: "", sleep: "Going to sleep in {n} s — the queue is finished", shutdown: "Shutting down in {n} s — the queue is finished" };
 </script>
 
 <div class="head">
   <h1>{t("Queue")}</h1>
-  <span class="d">{t("Merges prepared on Batch, Folder or External tracks, run one after another")}</span>
+  <span class="d">{t("Merges prepared on the other pages, run one after another. Kept when the app is closed, never started by themselves.")}</span>
   <span style="flex: 1"></span>
   {#if finished}<button class="btn" onclick={clearFinished} disabled={busy}>{t("Clear finished")}</button>{/if}
   {#if queue.items.length}<button class="btn danger" onclick={() => (queue.items = [])} disabled={busy}>{t("Clear all")}</button>{/if}
@@ -68,6 +77,12 @@
 {/if}
 {#if queue.endError}
   <div class="msg err" role="alert">{t("Could not sleep or shut down: {error}", { error: queue.endError })}<button class="lnk" onclick={() => (queue.endError = "")}>{t("Dismiss")}</button></div>
+{/if}
+{#if queue.kept === false}
+  <div class="msg warn" role="status">{t("Another MKV Batch is open and has the queue: the entries added here are lost when this one is closed.")}</div>
+{/if}
+{#if queue.saveError}
+  <div class="msg err" role="alert">{t("The queue could not be saved: {error}", { error: queue.saveError })}</div>
 {/if}
 {#if error}
   <div class="msg err" role="alert">{error}<button class="lnk" onclick={() => (error = "")}>{t("Dismiss")}</button></div>
@@ -91,8 +106,9 @@
         <div class="txt">
           <div class="qt" title={item.title}>{item.title}</div>
           <div class="d ell" title={item.detail}>{item.detail}</div>
+          {#if item.state === "cancelled" && item.message}<div class="d why">{tm(item.message)}</div>{/if}
         </div>
-        <span class="st" style="color: {stateColor(item)}" title={tm(item.message)}>{stateText(item)}</span>
+        <span class="st" style="color: {stateColor(item)}" title={stateTitle(item)}>{stateText(item)}</span>
         <span class="tools">
           <button class="mv" aria-label={t("Move up")} disabled={item.state !== "waiting" || locked(item)} onclick={() => move(item, -1)}>▲</button>
           <button class="mv" aria-label={t("Move down")} disabled={item.state !== "waiting" || locked(item)} onclick={() => move(item, 1)}>▼</button>
@@ -147,9 +163,11 @@
   .head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; flex-shrink: 0; }
   h1 { margin: 0; font-size: 24px; font-weight: 600; }
   .d { color: var(--tx3); font-size: 13px; }
+  .why { color: var(--warn); }
   .t { font-weight: 600; font-size: 14px; }
   .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .msg { padding: 8px 12px; border-radius: 8px; font-size: 13px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-shrink: 0; }
+  .msg.warn { border: 1px solid var(--warn); color: var(--warn); }
   .msg.err { border: 1px solid var(--err); color: var(--err); }
   .alert { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--warn); background: var(--card); flex-shrink: 0; }
   .empty { padding: 24px; display: flex; flex-direction: column; gap: 8px; line-height: 1.6; }

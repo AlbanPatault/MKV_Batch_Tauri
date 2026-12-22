@@ -159,6 +159,21 @@ export interface QueueEntryState {
   skipped: number;
 }
 
+/** An entry as it is kept on disk */
+export interface SavedEntry {
+  /** Page it came from */
+  source: "Batch" | "Folder" | "External" | "Extract";
+  title: string;
+  detail: string;
+  request: MergeRequest;
+  options: BatchOptions;
+  state: "waiting" | QueueEntryState["state"];
+  message: string;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+}
+
 export interface UpdateInfo {
   current: string;
   latest: string | null;
@@ -262,6 +277,11 @@ export const api = {
     invoke<number>("start_external", { folder, choices, own, order, options }),
   startQueue: (entries: { request: MergeRequest; options: BatchOptions }[], endAction: EndAction) =>
     invoke<number>("start_queue", { entries, endAction }),
+  /** Entries left when the app was closed; `kept` is false when another copy of the app has the queue */
+  loadQueue: () => invoke<{ items: SavedEntry[]; kept: boolean }>("load_queue"),
+  saveQueue: (items: SavedEntry[]) => invoke<void>("save_queue", { items }),
+  /** For each request, how many of its files are not found */
+  missingFiles: (requests: MergeRequest[]) => invoke<number[]>("missing_files", { requests }),
   cancelEndAction: () => invoke<void>("cancel_end_action"),
   listLogs: () => invoke<RunLog[]>("list_logs"),
   setUiLanguage: (lang: string) => invoke<void>("set_ui_language", { lang }),

@@ -1,6 +1,6 @@
 // The queue: merges prepared on Batch, Folder or External tracks, run one after another.
 import { listen } from "@tauri-apps/api/event";
-import { api, type BatchOptions, type EndAction, type MergeRequest, type QueueEntryState } from "./api";
+import { api, type EndAction, type QueueEntryState, type SavedEntry } from "./api";
 import { startRun } from "./run.svelte";
 import { t } from "./i18n.svelte";
 import type { Settings } from "./api";
@@ -11,19 +11,8 @@ export function optionsText(s: Settings, rename: boolean): string {
   return [where, rename ? t("renamed “{pattern}”", { pattern: s.renamePattern }) : ""].filter(Boolean).join(" · ");
 }
 
-export interface QueueItem {
+export interface QueueItem extends SavedEntry {
   id: number;
-  /** Page it came from */
-  source: "Batch" | "Folder" | "External" | "Extract";
-  title: string;
-  detail: string;
-  request: MergeRequest;
-  options: BatchOptions;
-  state: "waiting" | QueueEntryState["state"];
-  message: string;
-  succeeded: number;
-  failed: number;
-  skipped: number;
 }
 
 export const queue = $state({
@@ -34,6 +23,11 @@ export const queue = $state({
   endError: "",
   /** Ids of the entries in the current or last run, in order */
   runIds: [] as number[],
+  /** null until the entries of last time are read; false when another copy of the app has the queue */
+  kept: null as boolean | null,
+  saveError: "",
+  /** Files not found, by entry id */
+  missing: {} as Record<number, number>,
 });
 
 let nextId = 1;
@@ -47,6 +41,56 @@ export function addToQueue(item: Pick<QueueItem, "source" | "title" | "detail" |
     ...$state.snapshot(item) as typeof item,
     id: nextId++, state: "waiting", message: "", succeeded: 0, failed: 0, skipped: 0,
   });
+}
+
+/** Brings back the entries of last time. Nothing starts by itself: that is up to the user. */
+let loading = false;
+export async function loadQueue() {
+  // Once: read twice, the entries would be doubled
+  if (loading) return;
+  loading = true;
+  try {
+    const saved = await api.loadQueue();
+    // Entries added meanwhile come after
+    queue.items.unshift(...saved.items.map((i) => ({ ...i, id: nextId++ })));
+    queue.kept = saved.kept;
+  } catch (e) {
+    queue.saveError = String(e);
+  }
+}
+
+let toSave: SavedEntry[] | null = null;
+let saving = false;
+/** To run in an effect: saves the entries each time one changes, one save after the other */
+export function keepQueue() {
+  const items = $state.snapshot(queue.items).map(({ id: _, ...entry }) => entry);
+  if (!queue.kept) return;
+  toSave = items;
+  if (!saving) save();
+}
+async function save() {
+  saving = true;
+  // The state is not to be changed inside the effect
+  await Promise.resolve();
+  while (toSave) {
+    const items = toSave;
+    toSave = null;
+    try {
+      await api.saveQueue(items);
+      queue.saveError = "";
+    } catch (e) {
+      queue.saveError = String(e);
+    }
+  }
+  saving = false;
+}
+
+/** Counts the files of the waiting entries that are not found (moved, drive unplugged…) */
+export async function checkMissing() {
+  const waiting = queue.items.filter((i) => i.state === "waiting");
+  if (!waiting.length) return;
+  const counts = await api.missingFiles(waiting.map((i) => $state.snapshot(i.request))).catch(() => []);
+  queue.missing = Object.fromEntries(counts.map((n, i) => [waiting[i].id, n]));
 }
 
 export async function startQueue() {

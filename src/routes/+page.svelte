@@ -10,7 +10,7 @@
   import ExtractPage from "$lib/ExtractPage.svelte";
   import QueuePage from "$lib/QueuePage.svelte";
   import LogsPage from "$lib/LogsPage.svelte";
-  import { queue, listenToQueue } from "$lib/queue.svelte";
+  import { queue, listenToQueue, loadQueue, keepQueue } from "$lib/queue.svelte";
   import { ui, type Page } from "$lib/ui.svelte";
   import { listenToRuns } from "$lib/run.svelte";
   import { api, type Settings, type UpdateInfo } from "$lib/api";
@@ -22,6 +22,7 @@
 
   listenToRuns();
   listenToQueue();
+  $effect(keepQueue);
   let waiting = $derived(queue.items.filter((i) => i.state === "waiting").length);
 
   async function checkMkvmerge() {
@@ -98,6 +99,7 @@
     await tick();
     requestAnimationFrame(() => api.windowReady());
     checkMkvmerge();
+    await loadQueue();
     unreadable = await api.unreadableFiles();
     // At most once a day
     if (settings.checkUpdates && Date.now() / 1000 - settings.lastUpdateCheck > 86400) checkUpdate(false);
@@ -150,13 +152,13 @@
     {#each NAV as n (n.id)}
       <button class="nav" class:on={ui.page === n.id} onclick={() => (ui.page = n.id)} aria-current={ui.page === n.id}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">{@html n.icon}</svg>{t(n.label)}
-        {#if n.id === "queue" && waiting}<span class="count" aria-label={t("{n} waiting", { n: waiting })}>{waiting}</span>{/if}
       </button>
     {/each}
     <span style="flex: 1"></span>
     {#each NAV_BOTTOM as n (n.id)}
       <button class="nav" class:on={ui.page === n.id} onclick={() => (ui.page = n.id)} aria-current={ui.page === n.id}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">{@html n.icon}</svg>{t(n.label)}
+        {#if n.id === "queue" && waiting}<span class="count" aria-label={t("{n} waiting", { n: waiting })}>{waiting}</span>{/if}
       </button>
     {/each}
   </nav>
@@ -251,8 +253,8 @@
               <div class="set">
                 <div style="flex: 1; min-width: 0"><div class="t">{t("Portable mode")}</div>
                   <div class="d">{storage.portable
-                    ? t("On: settings and logs are kept next to the app. Turning it off moves them to your Windows profile and removes the folder.")
-                    : t("Off: settings and logs are kept in your Windows profile. Turning it on moves them to a \"MKV Batch data\" folder next to the app, to carry it on a USB drive.")}</div>
+                    ? t("On: settings, queue and logs are kept next to the app. Turning it off moves them to your Windows profile and removes the folder.")
+                    : t("Off: settings, queue and logs are kept in your Windows profile. Turning it on moves them to a \"MKV Batch data\" folder next to the app, to carry it on a USB drive.")}</div>
                   <div class="d" style="overflow-wrap: anywhere">{storage.folder}</div>
                   {#if storageError}<div class="d" style="color: var(--err)">{tm(storageError)}</div>{/if}</div>
                 <button class="btn" onclick={() => setPortable(!storage!.portable)} disabled={switching}>{storage.portable ? t("Turn off and restart") : t("Turn on and restart")}</button>
@@ -329,7 +331,8 @@
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="close-title">
       <div class="card box">
         <div class="t" id="close-title">{t("A merge is running")}</div>
-        <div class="d">{t("Quitting stops it: the file being written is deleted, its original is kept. Files already done stay done.")}</div>
+        <div class="d">{t("Quitting stops it: the file being written is deleted, its original is kept. Files already done stay done.")}
+          {waiting && queue.kept ? t("Entries waiting in the queue are kept for next time.") : ""}</div>
         <div style="display: flex; gap: 8px; justify-content: flex-end">
           <button class="btn" onclick={() => (confirmClose = false)}>{t("Keep running")}</button>
           <button class="btn danger" onclick={() => api.quitApp()}>{t("Stop and quit")}</button>
