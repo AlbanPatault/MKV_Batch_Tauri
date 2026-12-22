@@ -57,11 +57,15 @@ MKV Batch is a desktop front end for [mkvmerge and mkvextract](https://mkvtoolni
 - Windows 10 or 11, 64-bit. WebView2 is already part of Windows 11 and of up-to-date Windows 10.
 - [MKVToolNix](https://mkvtoolnix.download/downloads.html). MKV Batch looks for `mkvmerge.exe` next to itself, in the usual install folders, then on the `PATH`; you can also pick it in Settings. `mkvextract.exe` and `mkvpropedit.exe` are taken from the same folder.
 
-Download `MKV-Batch-<version>.exe` from the [releases](https://github.com/AlbanPatault/MKV_Batch_Tauri/releases/latest) and run it. Settings and logs are stored in `%APPDATA%\com.albanpatault.mkvbatch`.
+Download `MKV-Batch-<version>.exe` from the [releases](https://github.com/AlbanPatault/MKV_Batch_Tauri/releases/latest) and run it.
 
-### Portable mode
+### Portable by design
 
-*Settings › Files › Portable mode* moves settings, logs and WebView2 files to a `MKV Batch data` folder next to the exe, so you can carry the app on a USB drive. Turning it off moves them back and removes the folder.
+MKV Batch is portable out of the box: a single exe, no installer, nothing to set up. Put it anywhere and run it.
+
+The *Portable mode* option is only about where your **preferences** (theme, language, last folder…) and logs are kept. By default they are in your Windows profile, `%APPDATA%\com.albanpatault.mkvbatch`, so that no extra folder appears next to the exe.
+
+*Settings › Files › Portable mode* moves preferences, logs and WebView2 files to a `MKV Batch data` folder next to the exe, so they travel with the app on a USB drive. Turning it off moves them back and removes the folder.
 
 To leave nothing in the user profile from the very first start, create an empty `MKV Batch data` folder next to the exe before running it. If you already used the app without it, `%LOCALAPPDATA%\com.albanpatault.mkvbatch` (WebView2 cache) remains and can be deleted.
 
