@@ -26,6 +26,8 @@ use tauri_plugin_notification::NotificationExt;
 struct AppState {
     settings_path: PathBuf,
     storage: portable::Storage,
+    /// Where data goes when portable mode is off
+    profile: PathBuf,
     logs_dir: PathBuf,
     settings: Mutex<Settings>,
     /// Files already read, by path, with their modification time
@@ -705,9 +707,8 @@ fn set_portable(app: AppHandle, state: AppStateRef, on: bool) -> Result<(), Stri
         return Ok(());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let profile = app.path().app_config_dir().map_err(|e| e.to_string())?;
     state.settings.lock().unwrap().save(&state.settings_path)?;
-    portable::switch(on, exe.parent().unwrap_or(Path::new(".")), &profile)?;
+    portable::switch(on, exe.parent().unwrap_or(Path::new(".")), &state.profile)?;
     // The data has moved: quit even if the new start fails
     let _ = std::process::Command::new(&exe).spawn();
     app.exit(0);
@@ -774,11 +775,15 @@ pub fn run() {
             let exe = std::env::current_exe()?;
             update::clean_up(&exe);
             let exe_dir = exe.parent().unwrap_or(Path::new(".")).to_path_buf();
-            let storage = portable::locate(&exe_dir, &app.path().app_config_dir()?);
+            let new_profile = app.path().app_config_dir()?;
+            let local = app.path().app_local_data_dir()?;
+            let profile = portable::adopt_old_profile(&new_profile);
+            let storage = portable::locate(&exe_dir, &profile);
             // WebView2 of the previous run may take a few seconds to let go of the folder
             std::thread::spawn(move || {
                 for _ in 0..10 {
-                    if portable::clean_up(&exe_dir) {
+                    let (left, old) = (portable::clean_up(&exe_dir), portable::remove_old_cache(&new_profile, &local));
+                    if left && old {
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_secs(1));
@@ -787,7 +792,7 @@ pub fn run() {
             let settings_path = storage.data.join("settings.json");
             let settings = Settings::load(&settings_path);
             let logs_dir = storage.data.join("logs");
-            app.manage(Arc::new(AppState { settings_path, storage: storage.clone(), logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false) }));
+            app.manage(Arc::new(AppState { settings_path, storage: storage.clone(), profile, logs_dir, settings: Mutex::new(settings), cache: Mutex::default(), running: Mutex::default(), end_cancelled: AtomicBool::new(false), ui_french: AtomicBool::new(false) }));
 
             // Created here and not by tauri.conf.json ("create": false), to choose where WebView2 keeps its files
             let config = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;

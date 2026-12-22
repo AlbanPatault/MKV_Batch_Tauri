@@ -39,7 +39,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $exe = "MKV-Batch-$env:VERSION.exe"
+          # No version in the name: updates replace the exe in place and keep its name
+          $exe = "MKV-Batch.exe"
           Copy-Item src-tauri/target/release/mkv-batch.exe $exe
           gh release view "${{ github.ref_name }}" *> $null
           if ($LASTEXITCODE -ne 0) { gh release create "${{ github.ref_name }}" --title "MKV Batch $env:VERSION" --generate-notes }

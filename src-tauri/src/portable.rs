@@ -9,6 +9,43 @@ const FOLDER: &str = "MKV Batch data";
 /// Left in the folder when portable mode is turned off: WebView2 still uses it then, the next start removes it
 const LEAVING: &str = "remove-at-next-start";
 
+/// Name of the profile folders up to version 1.1.1
+const OLD_ID: &str = "com.albanpatault.mkvbatch";
+
+/// Moves the settings and logs of versions up to 1.1.1 to `profile`, once.
+/// Gives the profile folder to use: the old one when the move is not possible, so that nothing is lost.
+pub fn adopt_old_profile(profile: &Path) -> PathBuf {
+    let old = profile.with_file_name(OLD_ID);
+    if profile.join("settings.json").exists() || !old.join("settings.json").is_file() {
+        return profile.to_path_buf();
+    }
+    let copied = std::fs::create_dir_all(profile).and_then(|_| copy_data(&old, profile));
+    if copied.is_err() {
+        // A half copy would hide the old settings at the next start
+        let _ = std::fs::remove_file(profile.join("settings.json"));
+        return old;
+    }
+    let _ = std::fs::remove_file(old.join("settings.json"));
+    let _ = std::fs::remove_dir_all(old.join("logs"));
+    let _ = std::fs::remove_dir(&old);
+    profile.to_path_buf()
+}
+
+/// Removes the WebView2 cache of versions up to 1.1.1. False = still in use, try again later.
+/// Kept while the old settings are there: an old version is then still used.
+pub fn remove_old_cache(profile: &Path, local: &Path) -> bool {
+    let old = local.with_file_name(OLD_ID);
+    let cache = old.join("EBWebView");
+    if profile.with_file_name(OLD_ID).join("settings.json").exists() || !old.exists() {
+        return true;
+    }
+    if cache.exists() && std::fs::remove_dir_all(&cache).is_err() {
+        return false;
+    }
+    let _ = std::fs::remove_dir(&old);
+    true
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Storage {
     /// Settings and logs
@@ -160,6 +197,44 @@ mod tests {
         assert_eq!(locate(&exe, &profile), Storage { data: profile.clone(), webview: None, portable: false });
         assert!(!exe.join(FOLDER).exists());
         let _ = std::fs::remove_dir_all(exe.parent().unwrap());
+    }
+
+    #[test]
+    fn moves_the_profile_of_old_versions_once() {
+        let dir = temp("rename");
+        let (old, new) = (dir.join("roaming").join(OLD_ID), dir.join("roaming/app.mkvbatch"));
+        let (old_local, local) = (dir.join("local").join(OLD_ID), dir.join("local/app.mkvbatch"));
+        std::fs::create_dir_all(old.join("logs")).unwrap();
+        std::fs::create_dir_all(old_local.join("EBWebView/Default")).unwrap();
+        std::fs::write(old.join("settings.json"), "mine").unwrap();
+        std::fs::write(old.join("logs/1.json"), "log").unwrap();
+
+        // Old settings still there: the cache is not touched
+        assert!(remove_old_cache(&new, &local) && old_local.exists());
+        assert_eq!(adopt_old_profile(&new), new);
+        assert_eq!((read(new.join("settings.json")), read(new.join("logs/1.json"))), ("mine".into(), "log".into()));
+        assert!(!old.exists());
+        assert!(remove_old_cache(&new, &local) && !old_local.exists());
+
+        // An old version used again later does not replace the current settings, and keeps its own
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "other").unwrap();
+        assert_eq!(adopt_old_profile(&new), new);
+        assert_eq!((read(new.join("settings.json")), read(old.join("settings.json"))), ("mine".into(), "other".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeps_using_the_old_profile_when_it_cannot_be_moved() {
+        let dir = temp("rename-fails");
+        let old = dir.join(OLD_ID);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "mine").unwrap();
+        // A file where the new folder should be
+        std::fs::write(dir.join("app.mkvbatch"), "").unwrap();
+        assert_eq!(adopt_old_profile(&dir.join("app.mkvbatch")), old);
+        assert_eq!(read(old.join("settings.json")), "mine");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
